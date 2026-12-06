@@ -1,0 +1,15 @@
+# Go build and test output
+*.exe
+*.exe~
+*.dll
+*.so
+*.dylib
+*.test
+*.out
+/coverage/
+/go.work
+/go.work.sum
+
+# Extension binary and collection output
+/gh-gemba
+/gh-gemba-out/
