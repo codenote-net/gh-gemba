@@ -43,7 +43,7 @@ const labelQuery = `query($id: ID!, $first: Int!, $after: String) {
 
 const searchLimit = 1000
 
-var overSearchLimit = errors.New("GitHub search result limit exceeded")
+var errOverSearchLimit = errors.New("GitHub search result limit exceeded")
 
 // Authored retrieves and normalizes a planned search task.
 func Authored(ctx context.Context, client *ghclient.Client, task activity.SearchTask) ([]activity.Activity, error) {
@@ -61,6 +61,9 @@ func Authored(ctx context.Context, client *ghclient.Client, task activity.Search
 			(task.Type == "issue" && node.Typename == "Issue")
 		if !expected {
 			return nil, errors.New("GitHub search returned an unexpected item type")
+		}
+		if node.CreatedAt.IsZero() {
+			return nil, errors.New("GitHub search returned an item without a creation timestamp")
 		}
 		if node.CreatedAt.Before(task.From) || !node.CreatedAt.Before(task.To) ||
 			!strings.EqualFold(node.Author.Login, task.User) || !strings.EqualFold(node.Repository.NameWithOwner, task.Repo) {
@@ -100,12 +103,12 @@ func searchWindow(ctx context.Context, client *ghclient.Client, task activity.Se
 			}
 			if *response.Search.IssueCount > searchLimit || len(matches)+len(response.Search.Nodes) > searchLimit ||
 				(len(matches)+len(response.Search.Nodes) == searchLimit && response.Search.PageInfo.HasNextPage) {
-				return ghclient.PageInfo{}, overSearchLimit
+				return ghclient.PageInfo{}, errOverSearchLimit
 			}
 			matches = append(matches, response.Search.Nodes...)
 			return response.Search.PageInfo, nil
 		})
-	if !errors.Is(err, overSearchLimit) {
+	if !errors.Is(err, errOverSearchLimit) {
 		return matches, err
 	}
 	if !lo.Before(hi) {
