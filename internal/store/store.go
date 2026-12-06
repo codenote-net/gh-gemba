@@ -74,7 +74,12 @@ func (s *Store) SaveTask(task activity.Task) error {
 
 // CompleteTask publishes the spool before marking the task done.
 func (s *Store) CompleteTask(id string, requests int, entries []activity.Activity) error {
-	task := activity.Task{ID: id, Status: activity.Done, Requests: requests, Items: len(entries)}
+	return s.CompleteTaskWithNote(id, requests, entries, "")
+}
+
+// CompleteTaskWithNote also persists a known coverage limitation.
+func (s *Store) CompleteTaskWithNote(id string, requests int, entries []activity.Activity, note string) error {
+	task := activity.Task{ID: id, Status: activity.Done, Requests: requests, Items: len(entries), Reason: note}
 	if err := validateTask(task); err != nil {
 		return err
 	}
@@ -230,7 +235,7 @@ func runDir(out, host string, params activity.Params) (string, error) {
 		return "", err
 	}
 	sum := sha256.Sum256(data)
-	const timestamp = "20060102T150405.000000000Z"
+	const timestamp = "20060102T150405Z"
 	window := fmt.Sprintf("%s_%s_%x", params.From.Format(timestamp), params.To.Format(timestamp), sum[:12])
 	return filepath.Join(out, host, params.User, window), nil
 }
