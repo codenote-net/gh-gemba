@@ -301,10 +301,11 @@ Future features should only need a new `cmd/<name>.go` and `internal/<name>/`, w
 
 ### M1: Shared client and store
 
-- Use the API verification in section 9. Recheck permission-dependent cases with suitable fixtures before relying on those behaviors.
-- `internal/ghclient` provides per-bucket throttling, retries, and REST and GraphQL pagination.
-- `internal/store` provides task checkpoints, the spool, atomic writes, and final output assembly.
-- **Completion criteria**. `httptest` tests pass for rate-limit waiting, the different retry cases, and resumption after interruption.
+- `internal/ghclient` uses go-gh to build the authenticated HTTP client and inject the shared transport. The wrapper decodes REST and GraphQL responses directly so retries use the same response headers and can distinguish GraphQL partial data from HTTP errors. Requests are serialized through response consumption. REST pagination follows same-origin links, and GraphQL pagination reduces the page size after a resource limit or timeout.
+- The client starts with 2.1-second spacing for REST search and audit requests, a ten-unit primary quota reserve, and five retries. When a GraphQL query reports its cost, the client also uses that cost as a minimum for the next GraphQL request. Spacing, reserve, and retry timing are configurable. Secondary backoff, the SSO header name, GraphQL error codes, and timeout statuses are also configurable because the corresponding behaviors were only documented or not reproduced live. The current GraphQL timeout defaults use the documented HTTP 502 and 504 responses. [GraphQL request timeouts](https://docs.github.com/en/graphql/overview/rate-limits-and-query-limits-for-the-graphql-api#timeouts)
+- `internal/store` provides parameter-derived run paths, task checkpoints, per-task JSONL, reset, and atomic output assembly. Keep one writer process per run directory and share one store instance within that process. Assembly includes only spools whose checkpoints are done, so an interruption between the spool and checkpoint renames reschedules that task. Task IDs that cannot be used as portable filenames are hashed for spool paths while retaining the original IDs in checkpoints.
+- When duplicate activities disagree, assembly selects the lexicographically lowest encoded payload after UTC timestamp normalization and before adding sources. It emits the sorted union of sources and sorts records by timestamp and ID. The selection keeps output independent of input order.
+- `internal/activity` defines the activity, manifest, and task checkpoint models. The tests exercise transport behavior with `httptest` and a replaceable clock, as well as interruption recovery and deterministic output on disk. Live API behavior and permission-dependent cases remain for the collector milestones. The M0 command continues to validate arguments and report that collection is not implemented yet.
 
 ### M2: Core collection
 
