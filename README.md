@@ -13,17 +13,19 @@ gh gemba --help
 
 ## Activity collection
 
-`gh gemba activity collect` collects pull requests and issues opened by a GitHub user within a time range. Repeat `--repo` to collect from several repositories. Both types are enabled by default.
+`gh gemba activity collect` collects a GitHub user's authored pull requests, issues, reviews, conversation and inline review comments, and commits. Repeat `--repo` or `--org` to collect from several scopes. The command takes their union and deduplicates the output.
 
 ```sh
 gh gemba activity collect \
-  --user octocat --repo acme/api --repo acme/web \
+  --user octocat --org acme --repo acme/api \
   --from 2026-10-01 --to 2026-11-01
 ```
 
-The start is inclusive and the end is exclusive. Date-only values use UTC midnight. Use `--types pr` or `--types issue` to select one type. The command prints the output directory, which contains `activities.jsonl`, `manifest.json`, and `SCHEMA.md`. Progress goes to stderr. Rerun with the same arguments to resume incomplete tasks, or add `--force` to collect again.
+The start is inclusive and the end is exclusive. Date-only values use UTC midnight. Use `--types` with a comma-separated selection of `pr,issue,review,comment,commit`. All five are enabled by default. Add `--dry-run` to print the planned tasks and minimum request estimates without opening the API client or creating output.
 
-Organization and enterprise scopes, other activity types, dry runs, raw responses, body truncation, and strict mode are planned for later milestones. The command reports an error when it receives a flag or type it does not support. See the [implementation plan](docs/implementation-plan.md).
+A collection prints the output directory containing `activities.jsonl`, `manifest.json`, and `SCHEMA.md`. Progress goes to stderr. Rerun with the same arguments to resume incomplete tasks, or add `--force` to collect again. Check the manifest for skipped tasks and coverage caveats.
+
+Enterprise scopes, discussions, audit logs, raw responses, body truncation, and strict mode are planned for later milestones. The command reports an error when it receives an unsupported flag or type. See the [implementation plan](docs/implementation-plan.md).
 
 Use this command within your permissions and follow your organization's rules. Output can include content from private repositories you can access. The default output directory, `gh-gemba-out/`, is ignored by Git.
 
