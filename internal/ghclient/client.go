@@ -36,6 +36,8 @@ type Config struct {
 	WaitLog                io.Writer
 	Now                    func() time.Time
 	Sleep                  func(context.Context, time.Duration) error
+	// Transport overrides the underlying network transport.
+	Transport http.RoundTripper
 }
 
 // DefaultConfig returns the GitHub.com client defaults.
@@ -62,7 +64,32 @@ type Client struct {
 
 // New uses GitHub CLI authentication for github.com.
 func New(config Config) (*Client, error) {
-	return newClient(config, &url.URL{Scheme: "https", Host: "api.github.com"}, api.ClientOptions{Host: "github.com"})
+	return newClient(config, &url.URL{Scheme: "https", Host: "api.github.com"},
+		api.ClientOptions{Host: "github.com", Transport: config.Transport})
+}
+
+// Stats records actual attempts, elapsed wait time, and the last observed quotas.
+type Stats struct {
+	Requests         int
+	Waited           time.Duration
+	CoreRemaining    *int
+	GraphQLRemaining *int
+}
+
+// Stats returns a snapshot after any in-flight operation completes.
+func (c *Client) Stats() Stats {
+	c.inFlight <- struct{}{}
+	defer func() { <-c.inFlight }()
+	s := Stats{Requests: c.transport.requests, Waited: c.transport.waited}
+	if q := c.transport.quota(core); !q.reset.IsZero() {
+		value := q.remaining
+		s.CoreRemaining = &value
+	}
+	if q := c.transport.quota(graphql); !q.reset.IsZero() {
+		value := q.remaining
+		s.GraphQLRemaining = &value
+	}
+	return s
 }
 
 func newClient(config Config, base *url.URL, opts api.ClientOptions) (*Client, error) {

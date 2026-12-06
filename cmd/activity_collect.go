@@ -3,33 +3,49 @@ package cmd
 import (
 	"errors"
 	"fmt"
-	"slices"
-	"strings"
 	"time"
 
+	"github.com/codenote-net/gh-gemba/internal/activity"
 	"github.com/spf13/cobra"
 )
 
-func newActivityCollectCommand() *cobra.Command {
-	var user, from, to, enterprise string
-	var orgs, repos []string
+func newActivityCollectCommand(version string, newClient apiFactory) *cobra.Command {
+	var user, from, to, out string
+	var repos, types []string
+	var force, verbose bool
 
 	command := &cobra.Command{
 		Use:   "collect",
-		Short: "Collect GitHub activity for a user (under development)",
+		Short: "Collect pull requests and issues authored by a GitHub user",
 		Args:  cobra.NoArgs,
-		RunE: func(_ *cobra.Command, _ []string) error {
-			if strings.TrimSpace(user) == "" {
-				return errors.New("--user requires a GitHub login")
+		PreRunE: func(cmd *cobra.Command, _ []string) error {
+			flags := cmd.Flags()
+			for _, name := range []string{"enterprise", "org", "dry-run", "raw", "body-max-bytes", "strict"} {
+				if flags.Changed(name) {
+					return fmt.Errorf("--%s is not supported yet", name)
+				}
 			}
-			hasValue := func(scope string) bool { return strings.TrimSpace(scope) != "" }
-			if !hasValue(enterprise) && !slices.ContainsFunc(orgs, hasValue) && !slices.ContainsFunc(repos, hasValue) {
-				return errors.New("at least one scope is required: --enterprise, --org, or --repo")
+			if flags.Changed("types") && len(types) == 0 {
+				return errors.New("--types requires pr or issue")
 			}
-			if err := validateInterval(from, to); err != nil {
+			return nil
+		},
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			start, err := parseTimeFlag("from", from)
+			if err != nil {
 				return err
 			}
-			return errors.New("activity collection is not implemented yet")
+			end, err := parseTimeFlag("to", to)
+			if err != nil {
+				return err
+			}
+			params, tasks, err := activity.PlanAuthored(activity.Params{
+				User: user, From: start, To: end, Repos: repos, Types: types,
+			})
+			if err != nil {
+				return err
+			}
+			return runAuthoredCollection(cmd, version, out, params, tasks, force, verbose, newClient)
 		},
 	}
 
@@ -37,38 +53,23 @@ func newActivityCollectCommand() *cobra.Command {
 	flags.StringVar(&user, "user", "", "GitHub login of the user to collect activity for")
 	flags.StringVar(&from, "from", "", "Inclusive start (YYYY-MM-DD in UTC or RFC3339)")
 	flags.StringVar(&to, "to", "", "Exclusive end (YYYY-MM-DD in UTC or RFC3339)")
-	flags.StringVar(&enterprise, "enterprise", "", "Enterprise slug")
-	flags.StringArrayVar(&orgs, "org", nil, "Organization login (repeatable)")
 	flags.StringArrayVar(&repos, "repo", nil, "Repository in owner/repo format (repeatable)")
-	flags.StringSlice("types", []string{"pr", "issue", "review", "comment", "commit", "discussion", "audit"}, "Activity types to collect (comma-separated)")
-	flags.String("out", "./gh-gemba-out", "Output directory")
-	flags.Bool("raw", false, "Save raw API responses")
-	flags.Bool("force", false, "Discard checkpoints and collect again")
-	flags.Bool("dry-run", false, "Show planned tasks and estimated request counts")
-	flags.Bool("strict", false, "Exit with an error if any source is skipped or any task fails")
-	flags.Int("body-max-bytes", 0, "Maximum body length in bytes (0 means unlimited)")
-	flags.Bool("verbose", false, "Show detailed progress")
+	flags.StringSliceVar(&types, "types", []string{"pr", "issue"}, "Activity types to collect (comma-separated)")
+	flags.StringVar(&out, "out", "./gh-gemba-out", "Output directory")
+	flags.BoolVar(&force, "force", false, "Discard checkpoints and collect again")
+	flags.BoolVar(&verbose, "verbose", false, "Show additional task progress")
+	flags.String("enterprise", "", "Enterprise scope (not supported yet)")
+	flags.StringArray("org", nil, "Organization scope (not supported yet)")
+	flags.Bool("raw", false, "Raw API responses (not supported yet)")
+	flags.Bool("dry-run", false, "Task preview (not supported yet)")
+	flags.Bool("strict", false, "Strict completion (not supported yet)")
+	flags.Int("body-max-bytes", 0, "Body truncation (not supported yet)")
 
 	// These flags are registered above.
 	_ = command.MarkFlagRequired("user")
 	_ = command.MarkFlagRequired("from")
 	_ = command.MarkFlagRequired("to")
 	return command
-}
-
-func validateInterval(from, to string) error {
-	start, err := parseTimeFlag("from", from)
-	if err != nil {
-		return err
-	}
-	end, err := parseTimeFlag("to", to)
-	if err != nil {
-		return err
-	}
-	if !start.Before(end) {
-		return errors.New("--from must be earlier than --to")
-	}
-	return nil
 }
 
 func parseTimeFlag(name, value string) (time.Time, error) {

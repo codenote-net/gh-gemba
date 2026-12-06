@@ -268,6 +268,7 @@ gh-gemba/
     root.go
     activity.go            # Activity commands
     activity_collect.go
+    SCHEMA.md             # Embedded in the binary
   internal/
     ghclient/              # Transport (throttling, retries), REST and GraphQL wrappers, pagination
     activity/
@@ -278,7 +279,6 @@ gh-gemba/
     store/                 # Checkpoints, spool, atomic writes, final output assembly
   docs/
     activity.md
-    SCHEMA.md              # Embedded in the binary
   testdata/                # API response fixtures and golden files
   .github/workflows/
     ci.yml                 # Lint and test
@@ -305,15 +305,20 @@ Future features should only need a new `cmd/<name>.go` and `internal/<name>/`, w
 - The client starts with 2.1-second spacing for REST search and audit requests, a ten-unit primary quota reserve, and five retries. When a GraphQL query reports its cost, the client also uses that cost as a minimum for the next GraphQL request. Spacing, reserve, and retry timing are configurable. Secondary backoff, the SSO header name, GraphQL error codes, and timeout statuses are also configurable because the corresponding behaviors were only documented or not reproduced live. The current GraphQL timeout defaults use the documented HTTP 502 and 504 responses. [GraphQL request timeouts](https://docs.github.com/en/graphql/overview/rate-limits-and-query-limits-for-the-graphql-api#timeouts)
 - `internal/store` provides parameter-derived run paths, task checkpoints, per-task JSONL, reset, and atomic output assembly. Keep one writer process per run directory and share one store instance within that process. Assembly includes only spools whose checkpoints are done, so an interruption between the spool and checkpoint renames reschedules that task. Task IDs that cannot be used as portable filenames are hashed for spool paths while retaining the original IDs in checkpoints.
 - When duplicate activities disagree, assembly selects the lexicographically lowest encoded payload after UTC timestamp normalization and before adding sources. It emits the sorted union of sources and sorts records by timestamp and ID. The selection keeps output independent of input order.
-- `internal/activity` defines the activity, manifest, and task checkpoint models. The tests exercise transport behavior with `httptest` and a replaceable clock, as well as interruption recovery and deterministic output on disk. Live API behavior and permission-dependent cases remain for the collector milestones. The M0 command continues to validate arguments and report that collection is not implemented yet.
+- `internal/activity` defines the activity, manifest, and task checkpoint models. The tests exercise transport behavior with `httptest` and a replaceable clock, as well as interruption recovery and deterministic output on disk. M1 left the M0 command as argument validation only.
 
-### M2: Core collection
+### M2a: Authored pull requests and issues
 
-- Task planning (`plan.go`) and `--dry-run`.
-- Collect PRs, issues, reviews, and comments, including splitting search windows.
-- Collect commits.
-- Output `activities.jsonl`, `manifest.json`, and `SCHEMA.md`.
-- **Completion criteria**. Collect real data using `--org` and `--repo`, and get identical `activities.jsonl` output on two runs. If interrupted with Ctrl-C, rerunning still completes collection.
+- Plan one task per authored type and repository for the requested time window. Accept repeatable `--repo` and default to `pr,issue`. Reject unsupported scopes, activity types, and flags explicitly.
+- Query GraphQL search with inclusive whole-second bounds and apply the exact half-open interval after retrieval. Bisect oversized windows into adjacent whole-second ranges without overlapping endpoints. Adaptive splits belong to their original task checkpoint. If a single second still exceeds 1,000 results, fail the task and record the gap in the manifest.
+- Publish `activities.jsonl`, `manifest.json`, and the embedded `SCHEMA.md` using atomic file replacement. Manifest counts describe deduplicated output, request counts include retry attempts, and unobserved rate-limit buckets are null. A resumed run uses completed task spools and starts incomplete tasks from the beginning. `--force` resets the checkpoints. A run interrupted by Ctrl-C publishes completed tasks and an interrupted manifest and exits with code 2.
+- **Completion criteria**. Collect authored PRs and issues using `--repo`, reproduce identical activity output when upstream data is unchanged, and finish an interrupted run by rerunning the same command.
+
+### M2b: Remaining core collection
+
+- Add organization-scoped planning and `--dry-run`.
+- Collect reviews, comments, and commits, including the additional discovery and pagination described in section 4.
+- **Completion criteria**. Collect the remaining core types using `--org` and `--repo`, retain deterministic output, and resume interrupted tasks.
 
 ### M3: Enterprise and audit logs
 

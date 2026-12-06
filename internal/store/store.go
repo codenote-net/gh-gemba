@@ -127,7 +127,43 @@ func (s *Store) Reset() error {
 func (s *Store) BuildActivities() error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	entries, err := s.assembleActivities()
+	if err != nil {
+		return err
+	}
+	return writeJSONL(filepath.Join(s.dir, "activities.jsonl"), entries)
+}
 
+// WriteOutputs publishes the activities, schema, and manifest for a run.
+// Counts reflect the deduplicated activities written, including resumed spools.
+func (s *Store) WriteOutputs(manifest activity.Manifest, schema string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	entries, err := s.assembleActivities()
+	if err != nil {
+		return err
+	}
+	manifest.Counts = make(map[string]int)
+	for _, entry := range entries {
+		manifest.Counts[entry.Type]++
+	}
+	if err := writeJSONL(filepath.Join(s.dir, "activities.jsonl"), entries); err != nil {
+		return fmt.Errorf("write activities: %w", err)
+	}
+	if err := atomicWrite(filepath.Join(s.dir, "SCHEMA.md"), func(w io.Writer) error {
+		_, err := io.WriteString(w, schema)
+		return err
+	}); err != nil {
+		return fmt.Errorf("write schema: %w", err)
+	}
+	return atomicWrite(filepath.Join(s.dir, "manifest.json"), func(w io.Writer) error {
+		encoder := json.NewEncoder(w)
+		encoder.SetIndent("", "  ")
+		return encoder.Encode(manifest)
+	})
+}
+
+func (s *Store) assembleActivities() ([]activity.Activity, error) {
 	type mergedEntry struct {
 		activity activity.Activity
 		payload  string
@@ -158,7 +194,7 @@ func (s *Store) BuildActivities() error {
 			merged[entry.ID] = existing
 			return nil
 		}); err != nil {
-			return fmt.Errorf("read completed spool: %w", err)
+			return nil, fmt.Errorf("read completed spool: %w", err)
 		}
 	}
 	entries := make([]activity.Activity, 0, len(merged))
@@ -172,7 +208,7 @@ func (s *Store) BuildActivities() error {
 		}
 		return cmp.Compare(a.ID, b.ID)
 	})
-	return writeJSONL(filepath.Join(s.dir, "activities.jsonl"), entries)
+	return entries, nil
 }
 
 func runDir(out, host string, params activity.Params) (string, error) {

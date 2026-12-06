@@ -1,17 +1,22 @@
 package main
 
 import (
+	"context"
 	"fmt"
 	"os"
+	"os/signal"
 	"runtime/debug"
 
 	"github.com/codenote-net/gh-gemba/cmd"
 )
 
 func main() {
-	if err := cmd.NewRootCommand(version()).Execute(); err != nil {
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
+	err := cmd.NewRootCommand(version()).ExecuteContext(ctx)
+	stop()
+	if code := cmd.ExitCode(err); code != 0 {
 		fmt.Fprintln(os.Stderr, "Error:", err)
-		os.Exit(1)
+		os.Exit(code)
 	}
 }
 
