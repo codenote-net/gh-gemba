@@ -12,6 +12,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -83,6 +84,9 @@ func runCollection(t *testing.T, ctx context.Context, out string, factory apiFac
 	command.SilenceUsage, command.SilenceErrors = true, true
 	command.SetOut(&stdout)
 	command.SetErr(&stderr)
+	if !slices.ContainsFunc(extra, func(arg string) bool { return strings.HasPrefix(arg, "--types") }) {
+		extra = append(extra, "--types=pr,issue")
+	}
 	command.SetArgs(append([]string{
 		"--user", "octocat", "--repo", "acme/api", "--from", "2026-10-01", "--to", "2026-10-02", "--out", out,
 	}, extra...))
@@ -189,5 +193,48 @@ func TestActivityCollectSkipDoesNotFailRun(t *testing.T) {
 		len(result.manifest.Skipped) != 1 || result.manifest.Tasks[0].Status != activity.Skipped ||
 		!strings.Contains(result.stderr, "skipped") {
 		t.Fatalf("skipped run: error = %v, manifest = %+v", result.err, result.manifest)
+	}
+}
+
+func TestCombinedScopesAndTypeSelection(t *testing.T) {
+	var hits atomic.Int32
+	factory := testAPIFactory(t, func(w http.ResponseWriter, _ *http.Request, query string) {
+		if !strings.HasPrefix(query, "type:pr author:octocat ") {
+			t.Errorf("unexpected type query %q", query)
+		}
+		hits.Add(1)
+		fixtureItem(w, query)
+	})
+	out := t.TempDir()
+	run := runCollection(t, t.Context(), out, factory, "--org=acme", "--types=pr")
+	if run.err != nil || len(run.manifest.Tasks) != 2 || run.manifest.Counts["pr_opened"] != 1 ||
+		run.manifest.Counts["issue_opened"] != 0 || hits.Load() != 2 {
+		t.Fatalf("combined run = %+v, requests = %d", run, hits.Load())
+	}
+	resume := runCollection(t, t.Context(), out, factory, "--org=acme", "--types=pr")
+	if resume.err != nil || hits.Load() != 2 || !bytes.Equal(run.activities, resume.activities) {
+		t.Fatalf("combined resume = %+v, requests = %d", resume, hits.Load())
+	}
+}
+
+func TestDryRunDoesNotOpenClientOrWriteFiles(t *testing.T) {
+	out := filepath.Join(t.TempDir(), "absent")
+	var stdout bytes.Buffer
+	command := newActivityCollectCommand("test", func(io.Writer) (*ghclient.Client, error) {
+		t.Fatal("dry run opened the API client")
+		return nil, nil
+	})
+	command.SetOut(&stdout)
+	command.SetArgs([]string{"--user", "octocat", "--org", "acme", "--repo", "acme/api", "--from", "2026-10-01", "--to", "2026-10-02",
+		"--out", out, "--dry-run", "--force"})
+	if err := command.ExecuteContext(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(out); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("dry run created output: %v", err)
+	}
+	if got := stdout.String(); !strings.Contains(got, "review org:acme") ||
+		!strings.Contains(got, "commit repo:acme/api") || !strings.Contains(got, "Actual counts depend") {
+		t.Fatalf("dry run stdout = %q", got)
 	}
 }

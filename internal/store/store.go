@@ -74,7 +74,12 @@ func (s *Store) SaveTask(task activity.Task) error {
 
 // CompleteTask publishes the spool before marking the task done.
 func (s *Store) CompleteTask(id string, requests int, entries []activity.Activity) error {
-	task := activity.Task{ID: id, Status: activity.Done, Requests: requests, Items: len(entries)}
+	return s.CompleteTaskWithNote(id, requests, entries, "")
+}
+
+// CompleteTaskWithNote also persists a known coverage limitation.
+func (s *Store) CompleteTaskWithNote(id string, requests int, entries []activity.Activity, note string) error {
+	task := activity.Task{ID: id, Status: activity.Done, Requests: requests, Items: len(entries), Reason: note}
 	if err := validateTask(task); err != nil {
 		return err
 	}
@@ -144,6 +149,11 @@ func (s *Store) WriteOutputs(manifest activity.Manifest, schema string) error {
 		return err
 	}
 	manifest.Counts = make(map[string]int)
+	for _, kind := range manifest.Params.Types {
+		for _, eventType := range outputTypes[kind] {
+			manifest.Counts[eventType] = 0
+		}
+	}
 	for _, entry := range entries {
 		manifest.Counts[entry.Type]++
 	}
@@ -161,6 +171,11 @@ func (s *Store) WriteOutputs(manifest activity.Manifest, schema string) error {
 		encoder.SetIndent("", "  ")
 		return encoder.Encode(manifest)
 	})
+}
+
+var outputTypes = map[string][]string{
+	"pr": {"pr_opened"}, "issue": {"issue_opened"}, "review": {"pr_review"},
+	"comment": {"issue_comment", "pr_review_comment"}, "commit": {"commit"},
 }
 
 func (s *Store) assembleActivities() ([]activity.Activity, error) {
@@ -230,7 +245,7 @@ func runDir(out, host string, params activity.Params) (string, error) {
 		return "", err
 	}
 	sum := sha256.Sum256(data)
-	const timestamp = "20060102T150405.000000000Z"
+	const timestamp = "20060102T150405Z"
 	window := fmt.Sprintf("%s_%s_%x", params.From.Format(timestamp), params.To.Format(timestamp), sum[:12])
 	return filepath.Join(out, host, params.User, window), nil
 }

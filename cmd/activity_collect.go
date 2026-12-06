@@ -11,22 +11,22 @@ import (
 
 func newActivityCollectCommand(version string, newClient apiFactory) *cobra.Command {
 	var user, from, to, out string
-	var repos, types []string
-	var force, verbose bool
+	var repos, orgs, types []string
+	var force, verbose, dryRun bool
 
 	command := &cobra.Command{
 		Use:   "collect",
-		Short: "Collect pull requests and issues authored by a GitHub user",
+		Short: "Collect GitHub activity by a user",
 		Args:  cobra.NoArgs,
 		PreRunE: func(cmd *cobra.Command, _ []string) error {
 			flags := cmd.Flags()
-			for _, name := range []string{"enterprise", "org", "dry-run", "raw", "body-max-bytes", "strict"} {
+			for _, name := range []string{"enterprise", "raw", "body-max-bytes", "strict"} {
 				if flags.Changed(name) {
 					return fmt.Errorf("--%s is not supported yet", name)
 				}
 			}
 			if flags.Changed("types") && len(types) == 0 {
-				return errors.New("--types requires pr or issue")
+				return errors.New("--types requires at least one activity type")
 			}
 			return nil
 		},
@@ -39,13 +39,16 @@ func newActivityCollectCommand(version string, newClient apiFactory) *cobra.Comm
 			if err != nil {
 				return err
 			}
-			params, tasks, err := activity.PlanAuthored(activity.Params{
-				User: user, From: start, To: end, Repos: repos, Types: types,
+			params, tasks, err := activity.Plan(activity.Params{
+				User: user, From: start, To: end, Repos: repos, Orgs: orgs, Types: types,
 			})
 			if err != nil {
 				return err
 			}
-			return runAuthoredCollection(cmd, version, out, params, tasks, force, verbose, newClient)
+			if dryRun {
+				return printCollectionPlan(cmd, tasks)
+			}
+			return runCollectionTasks(cmd, version, out, params, tasks, force, verbose, newClient)
 		},
 	}
 
@@ -54,14 +57,14 @@ func newActivityCollectCommand(version string, newClient apiFactory) *cobra.Comm
 	flags.StringVar(&from, "from", "", "Inclusive start (YYYY-MM-DD in UTC or RFC3339)")
 	flags.StringVar(&to, "to", "", "Exclusive end (YYYY-MM-DD in UTC or RFC3339)")
 	flags.StringArrayVar(&repos, "repo", nil, "Repository in owner/repo format (repeatable)")
-	flags.StringSliceVar(&types, "types", []string{"pr", "issue"}, "Activity types to collect (comma-separated)")
+	flags.StringSliceVar(&types, "types", []string{"pr", "issue", "review", "comment", "commit"}, "Activity types to collect (comma-separated)")
 	flags.StringVar(&out, "out", "./gh-gemba-out", "Output directory")
 	flags.BoolVar(&force, "force", false, "Discard checkpoints and collect again")
 	flags.BoolVar(&verbose, "verbose", false, "Show additional task progress")
 	flags.String("enterprise", "", "Enterprise scope (not supported yet)")
-	flags.StringArray("org", nil, "Organization scope (not supported yet)")
+	flags.StringArrayVar(&orgs, "org", nil, "Organization login (repeatable)")
 	flags.Bool("raw", false, "Raw API responses (not supported yet)")
-	flags.Bool("dry-run", false, "Task preview (not supported yet)")
+	flags.BoolVar(&dryRun, "dry-run", false, "Show tasks and estimated minimum requests without fetching data")
 	flags.Bool("strict", false, "Strict completion (not supported yet)")
 	flags.Int("body-max-bytes", 0, "Body truncation (not supported yet)")
 
@@ -80,4 +83,18 @@ func parseTimeFlag(name, value string) (time.Time, error) {
 		}
 	}
 	return time.Time{}, fmt.Errorf("--%s must be a date (YYYY-MM-DD) or an RFC3339 timestamp, got %q", name, value)
+}
+
+func printCollectionPlan(cmd *cobra.Command, tasks []activity.SearchTask) error {
+	total := 0
+	for _, task := range tasks {
+		minimum := task.MinimumRequests()
+		if _, err := fmt.Fprintf(cmd.OutOrStdout(), "%s %s [%s, %s): estimated minimum %d request(s)\n",
+			task.Type, task.Scope(), task.From.Format(time.RFC3339Nano), task.To.Format(time.RFC3339Nano), minimum); err != nil {
+			return err
+		}
+		total += minimum
+	}
+	_, err := fmt.Fprintf(cmd.OutOrStdout(), "Total estimated minimum without shared results: %d request(s). Actual counts depend on results, pagination, overlap, retries, and checkpoints.\n", total)
+	return err
 }

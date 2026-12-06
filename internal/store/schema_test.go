@@ -15,13 +15,17 @@ func TestWriteOutputsCountsUniqueActivities(t *testing.T) {
 	must(t, s.CompleteTask("one", 1, []activity.Activity{entry}))
 	must(t, s.CompleteTask("two", 2, []activity.Activity{entry}))
 	const schema = "# Activity schema\n"
-	must(t, s.WriteOutputs(activity.Manifest{SchemaVersion: 1, Status: "complete"}, schema))
+	must(t, s.WriteOutputs(activity.Manifest{SchemaVersion: 1, Status: "complete",
+		Params: activity.Params{Types: []string{"issue", "comment"}}}, schema))
 	raw, err := os.ReadFile(filepath.Join(s.Dir(), "manifest.json"))
 	must(t, err)
 	var manifest activity.Manifest
 	must(t, json.Unmarshal(raw, &manifest))
 	if manifest.Counts[entry.Type] != 1 || manifest.RateLimit.GraphQLRemaining != nil {
 		t.Fatalf("manifest = %+v", manifest)
+	}
+	if count, exists := manifest.Counts["pr_review_comment"]; !exists || count != 0 {
+		t.Fatalf("selected type with no results missing from counts: %v", manifest.Counts)
 	}
 	payload, err := os.ReadFile(filepath.Join(s.Dir(), "SCHEMA.md"))
 	must(t, err)

@@ -44,7 +44,7 @@ func ExitCode(err error) int {
 	return 1
 }
 
-func runAuthoredCollection(cmd *cobra.Command, version, out string, params activity.Params, tasks []activity.SearchTask, force, verbose bool, openClient apiFactory) error {
+func runCollectionTasks(cmd *cobra.Command, version, out string, params activity.Params, tasks []activity.SearchTask, force, verbose bool, openClient apiFactory) error {
 	started := time.Now().UTC()
 	checkpoints, err := store.Open(out, "github.com", params)
 	if err != nil {
@@ -68,6 +68,7 @@ func runAuthoredCollection(cmd *cobra.Command, version, out string, params activ
 		}
 	}
 
+	collector := collect.New(client, params.Types, started)
 	var stopped error
 	for _, task := range tasks {
 		if ctx.Err() != nil {
@@ -76,10 +77,18 @@ func runAuthoredCollection(cmd *cobra.Command, version, out string, params activ
 		saved, _ := checkpoints.Task(task.ID)
 		if saved.Status == activity.Done {
 			_, _ = fmt.Fprintf(stderr, "Already done: %s\n", task.ID)
+			if client != nil && (task.Type == "pr" || task.Type == "issue") {
+				events, err := checkpoints.ReadSpool(task.ID)
+				if err != nil {
+					stopped = incompleteRun{err}
+					break
+				}
+				collector.RememberOpened(events)
+			}
 			continue
 		}
-		_, _ = fmt.Fprintf(stderr, "Collecting %s in %s (%s)\n", task.Type, task.Repo, task.ID)
-		if stopped = runSearchTask(ctx, client, checkpoints, task, saved.Requests, stderr); stopped != nil {
+		_, _ = fmt.Fprintf(stderr, "Collecting %s in %s (%s)\n", task.Type, task.Scope(), task.ID)
+		if stopped = runSearchTask(ctx, client, collector, checkpoints, task, saved.Requests, stderr); stopped != nil {
 			break
 		}
 		if verbose {
@@ -95,8 +104,17 @@ func runAuthoredCollection(cmd *cobra.Command, version, out string, params activ
 	if client != nil {
 		stats := client.Stats()
 		manifest.RateLimit = activity.RateLimit{
-			RESTRemaining: stats.CoreRemaining, GraphQLRemaining: stats.GraphQLRemaining, WaitedSeconds: stats.Waited.Seconds(),
+			RESTRemaining: stats.CoreRemaining, SearchRemaining: stats.SearchRemaining, GraphQLRemaining: stats.GraphQLRemaining, WaitedSeconds: stats.Waited.Seconds(),
 		}
+	}
+	if slices.Contains(params.Types, "commit") {
+		manifest.Caveats = append(manifest.Caveats,
+			"Commits on non-default branches without a pull request can be missed.",
+			"Commits whose author email is not linked to the GitHub account can be missed.",
+			"Squash merges can include both the pull request commits and the merged commit under different SHAs.")
+	}
+	if slices.Contains(params.Types, "review") || slices.Contains(params.Types, "comment") {
+		manifest.Caveats = append(manifest.Caveats, "Reviews and comments depend on GitHub candidate search coverage.")
 	}
 	failed := stopped != nil
 	for _, task := range tasks {
@@ -110,6 +128,11 @@ func runAuthoredCollection(cmd *cobra.Command, version, out string, params activ
 			manifest.Skipped = append(manifest.Skipped, activity.SkippedSource{Source: entry.ID, Reason: entry.Reason})
 		case activity.Failed:
 			failed = true
+			manifest.Caveats = append(manifest.Caveats, entry.ID+": "+entry.Reason)
+		case activity.Done:
+			if entry.Reason != "" {
+				manifest.Caveats = append(manifest.Caveats, entry.Reason)
+			}
 		}
 	}
 	switch {
@@ -131,19 +154,24 @@ func runAuthoredCollection(cmd *cobra.Command, version, out string, params activ
 	return stopped
 }
 
-func runSearchTask(ctx context.Context, client *ghclient.Client, checkpoints *store.Store, task activity.SearchTask, previousRequests int, stderr io.Writer) error {
+func runSearchTask(ctx context.Context, client *ghclient.Client, collector *collect.Collector, checkpoints *store.Store, task activity.SearchTask, previousRequests int, stderr io.Writer) error {
 	entry := activity.Task{ID: task.ID, Status: activity.Pending, Requests: previousRequests}
 	if err := checkpoints.SaveTask(entry); err != nil {
 		return incompleteRun{err}
 	}
 	before := client.Stats().Requests
-	events, err := collect.Authored(ctx, client, task)
+	events, err := collector.Run(ctx, task)
 	entry.Requests += client.Stats().Requests - before
 	if ctx.Err() != nil {
 		err = errors.New("collection interrupted")
 	}
-	if err == nil {
-		if err := checkpoints.CompleteTask(entry.ID, entry.Requests, events); err != nil {
+	var gap *collect.CoverageGap
+	if err == nil || errors.As(err, &gap) {
+		if gap != nil {
+			entry.Reason = gap.Reason
+			_, _ = fmt.Fprintf(stderr, "%s: %s\n", entry.ID, entry.Reason)
+		}
+		if err := checkpoints.CompleteTaskWithNote(entry.ID, entry.Requests, events, entry.Reason); err != nil {
 			return incompleteRun{err}
 		}
 		return nil

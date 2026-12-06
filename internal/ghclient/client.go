@@ -73,6 +73,7 @@ type Stats struct {
 	Requests         int
 	Waited           time.Duration
 	CoreRemaining    *int
+	SearchRemaining  *int
 	GraphQLRemaining *int
 }
 
@@ -84,6 +85,10 @@ func (c *Client) Stats() Stats {
 	if q := c.transport.quota(core); !q.reset.IsZero() {
 		value := q.remaining
 		s.CoreRemaining = &value
+	}
+	if q := c.transport.quota(search); !q.reset.IsZero() {
+		value := q.remaining
+		s.SearchRemaining = &value
 	}
 	if q := c.transport.quota(graphql); !q.reset.IsZero() {
 		value := q.remaining

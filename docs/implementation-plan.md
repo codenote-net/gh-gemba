@@ -105,7 +105,7 @@ At least one scope is required. When multiple scopes are specified, take their u
 | Issue creation | GraphQL search `type:issue author:U <scope> created:A..B` | |
 | Review | Find candidates with GraphQL search `type:pr reviewed-by:U <scope> updated:>=from`, fetch each PR's reviews, and filter by author and timestamp | |
 | Comment | Find candidates with GraphQL search `commenter:U <scope> updated:>=from`, fetch issue comments and review comments, and filter them | |
-| Commit | Identify the target repositories, then page `GET /repos/{o}/{r}/commits?author=U` and filter by author timestamp locally | See 4.3 |
+| Commit | Identify the target repositories, then page `GET /repos/{o}/{r}/commits?author=U&since=A&until=B` and filter by committer timestamp locally | See 4.3 |
 | Discussion | GraphQL search `type: DISCUSSION` (`author:` / `commenter:`) | |
 | Audit log | `GET /enterprises/{e}/audit-log` and `GET /orgs/{o}/audit-log` (`phrase=actor:U created:A..B`) | See 4.4 |
 
@@ -125,14 +125,15 @@ Search alone misses some commits, so use the union of the following sources to i
 1. Repositories explicitly specified with `--repo`.
 2. Repositories returned by GraphQL `contributionsCollection(from, to, organizationID).commitContributionsByRepository(maxRepositories: 100)`. Query windows no longer than one year and apply `organizationID` where appropriate. Compare the returned repository count with `totalRepositoriesWithContributedCommits`. Split time windows further when the 100-repository cap truncates the list, and record any unresolved gap. The list has no repository cursor. Restricted contribution counts cannot identify hidden repositories.
 3. Repositories of PRs found in 4.1.
-4. Repositories found by commit search `author:U org:O author-date:A..B` (default branches only, with a 1,000-result limit).
+4. Repositories found by commit search `author:U org:O committer-date:A..B` (default branches only, with a 1,000-result limit).
 
-Then list commits for each repository, add commits from PRs opened by the user, and deduplicate by repository and SHA. The list endpoint starts from the default branch unless `sha` selects a branch or revision. Use the author timestamp as the activity timestamp. A public fixture with differing timestamps matched an equality window at its committer time, while the same window at its author time returned no match. To preserve author-time coverage, page the author-filtered listing without server-side time bounds and apply `[from, to)` locally. Keep the documented server bounds for cases explicitly based on committer time.
+List commits for each repository and add commits from PRs opened by the user that were updated in the period. Deduplicate by repository and SHA. The REST listing starts at the default branch. Its date bounds use committer time, which is also the activity timestamp. Round API bounds outward and filter against the exact half-open interval locally. Commit statistics missing from REST listings are retrieved in batches using GraphQL metadata fields. PR commit pagination uses GraphQL. An explicit repository scope already fixes the repository set, so organization-wide discovery is unnecessary for that scope.
 
 Document these limitations in the manifest.
 
 - The planned discovery paths can miss commits reachable only from non-default branches and absent from the PRs inspected.
 - Account-based author filtering can miss commits whose author identity GitHub cannot associate with the requested login. The list endpoint also accepts an email address, while the CLI collects by user login.
+- A squash merge can expose both the original PR commits and the merged commit under distinct SHAs.
 
 ### 4.4 Audit log
 
@@ -164,7 +165,7 @@ Document these limitations in the manifest.
   state/spool/<task-id>.jsonl     # Normalized intermediate data for each task
 ```
 
-`params-hash` is a short hash of the user, period, scope, and activity types. Different parameters produce different directories, keeping checkpoints separate.
+`params-hash` is a short hash of the user, period, scope, and activity types. The displayed UTC bounds use second precision, for example `20261031T150000Z_20261130T150000Z_<hash>`. The hash preserves the exact input times, so subsecond intervals still use distinct checkpoints.
 
 ### 5.2 activities.jsonl
 
@@ -189,16 +190,16 @@ Write one activity per line. Sort by `occurred_at`, then `id`.
 
 | `type` | Main fields in `data` |
 |---|---|
-| `pr_opened` | title, body, state, merged_at, additions, deletions, changed_files, base, head, labels |
-| `issue_opened` | title, body, state, closed_at, labels |
-| `pr_review` | state, body |
+| `pr_opened` | title, body, state, merged_at, closed_at, is_draft, additions, deletions, changed_files, base, head, labels, commits_count, reviews_count, comments_count, files, files_truncated when applicable |
+| `issue_opened` | title, body, state, closed_at, labels, comments_count |
+| `pr_review` | state, body, submitted_at |
 | `pr_review_comment` | body, path, line, review_id |
 | `issue_comment` | body (use `subject.kind` to distinguish PRs from issues) |
-| `commit` | sha, message, additions, deletions, branch (when known), pr_number (when retrieved through a PR) |
+| `commit` | sha, message, authored_at, committed_at, additions, deletions, pr_number (when retrieved through a PR) |
 | `discussion_opened` / `discussion_comment` | title, body, category |
 | `audit` | action and other raw audit log fields |
 
-IDs use `type + ":" + node ID`. Commits use `repo + "@" + sha`, and audit events use `_document_id`.
+IDs use `type + ":" + node ID`. Commits use `"commit:" + repo + "@" + sha`, and audit events use `_document_id`.
 
 ### 5.3 manifest.json
 
@@ -214,7 +215,7 @@ IDs use `type + ":" + node ID`. Commits use `repo + "@" + sha`, and audit events
   "skipped": [{"source": "audit.enterprise", "reason": "403 forbidden",
                "hint": "Requires enterprise owner role and the read:audit_log scope"}],
   "caveats": ["Commit discovery can miss commits reachable only from non-default branches"],
-  "rate_limit": {"rest_remaining": 4321, "graphql_remaining": 4010, "waited_seconds": 95}
+  "rate_limit": {"rest_remaining": 4321, "search_remaining": 29, "graphql_remaining": 4010, "waited_seconds": 95}
 }
 ```
 
@@ -316,9 +317,11 @@ Future features should only need a new `cmd/<name>.go` and `internal/<name>/`, w
 
 ### M2b: Remaining core collection
 
-- Add organization-scoped planning and `--dry-run`.
-- Collect reviews, comments, and commits, including the additional discovery and pagination described in section 4.
-- **Completion criteria**. Collect the remaining core types using `--org` and `--repo`, retain deterministic output, and resume interrupted tasks.
+- Plan separate tasks for repeatable organization and repository scopes. Accept `pr,issue,review,comment,commit` and select all five by default. Dry runs display per-task minimum estimates before authentication or file creation.
+- Search review and comment candidates with an open-ended update lower bound. Split saturated windows and keep the newest partition open-ended. Merge parent node IDs across overlapping searches and scopes, batch their GraphQL review and conversation details, and fetch inline comments only when the PR has review threads. Resume discovery from completed opening spools.
+- Discover organization commit repositories from contributions, search, and authored PRs. Split contributions into windows of at most 365 days and split capped searches further where possible. Commit search and output use committer time to align with verified REST filtering. Fetch PR commit metadata through GraphQL and merge duplicate SHAs per repository.
+- Include richer opening metadata, paginate changed-file metadata, and flag incomplete file lists. Record commit coverage caveats and REST search quota in the manifest. Use second-precision run directory names while preserving exact timestamps in the hash. Existing directories need no migration.
+- **Completion criteria**. Collect all core event types with repository and organization scopes, retain deterministic output when upstream data is unchanged, and resume interrupted tasks.
 
 ### M3: Enterprise and audit logs
 
