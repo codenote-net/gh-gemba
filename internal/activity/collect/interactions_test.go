@@ -74,6 +74,11 @@ func TestCandidateOverlapSplittingAndInteractionBoundaries(t *testing.T) {
 		]}}}`)
 	})
 	collector := New(client, []string{"pr", "review", "comment"}, from.Add(3*time.Second))
+	collector.RememberOpened([]activity.Activity{{
+		ID: "pr_opened:p1", Type: "pr_opened", Repo: "acme/api",
+		Subject: &activity.Subject{Kind: "pull_request", Number: 4, Title: "Change API", Author: "author", State: "MERGED"},
+		Data:    json.RawMessage(`{"reviews_count":1,"comments_count":1}`),
+	}})
 	task := activity.SearchTask{Org: "acme", Type: "review", User: "octocat", From: from, To: from.Add(2 * time.Second)}
 	reviews, err := collector.Run(t.Context(), task)
 	if err != nil {

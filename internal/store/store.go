@@ -149,6 +149,11 @@ func (s *Store) WriteOutputs(manifest activity.Manifest, schema string) error {
 		return err
 	}
 	manifest.Counts = make(map[string]int)
+	for _, kind := range manifest.Params.Types {
+		for _, eventType := range outputTypes[kind] {
+			manifest.Counts[eventType] = 0
+		}
+	}
 	for _, entry := range entries {
 		manifest.Counts[entry.Type]++
 	}
@@ -166,6 +171,11 @@ func (s *Store) WriteOutputs(manifest activity.Manifest, schema string) error {
 		encoder.SetIndent("", "  ")
 		return encoder.Encode(manifest)
 	})
+}
+
+var outputTypes = map[string][]string{
+	"pr": {"pr_opened"}, "issue": {"issue_opened"}, "review": {"pr_review"},
+	"comment": {"issue_comment", "pr_review_comment"}, "commit": {"commit"},
 }
 
 func (s *Store) assembleActivities() ([]activity.Activity, error) {
