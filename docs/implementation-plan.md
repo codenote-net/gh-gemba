@@ -105,7 +105,7 @@ At least one scope is required. When multiple scopes are specified, take their u
 | Issue creation | GraphQL search `type:issue author:U <scope> created:A..B` | |
 | Review | Find candidates with GraphQL search `type:pr reviewed-by:U <scope> updated:>=from`, fetch each PR's reviews, and filter by author and timestamp | |
 | Comment | Find candidates with GraphQL search `commenter:U <scope> updated:>=from`, fetch issue comments and review comments, and filter them | |
-| Commit | Identify the target repositories, then call `GET /repos/{o}/{r}/commits?author=U&since=&until=` | See 4.3 |
+| Commit | Identify the target repositories, then page `GET /repos/{o}/{r}/commits?author=U` and filter by author timestamp locally | See 4.3 |
 | Discussion | GraphQL search `type: DISCUSSION` (`author:` / `commenter:`) | |
 | Audit log | `GET /enterprises/{e}/audit-log` and `GET /orgs/{o}/audit-log` (`phrase=actor:U created:A..B`) | See 4.4 |
 
@@ -138,7 +138,7 @@ Document these limitations in the manifest.
 
 - **Permissions**. The enterprise REST endpoint requires enterprise administrator access. The organization endpoint requires organization owner access for classic/OAuth credentials. GitHub documents `read:audit_log` for these scoped tokens. When the active GitHub CLI token lacks the scope, suggest `gh auth refresh --hostname github.com -s read:audit_log` for users with the necessary role. Supported fine-grained credentials for the organization endpoint need Administration read permission. GitHub excludes fine-grained and GitHub App tokens from the enterprise endpoint.
 - **Missing permissions**. Classify quota and SSO responses before interpreting a 403 or 404 as an access failure. Record the actual evidence and any applicable remediation when skipping a source. A generic denial alone cannot distinguish a missing role from a missing scope.
-- **Scope**. When `--enterprise` is specified, query the enterprise audit log once. It includes the enterprise's organizations. When only `--org` is specified, query each organization's audit log.
+- **Scope**. When `--enterprise` is specified, use the enterprise audit log as the source for its organizations. When only `--org` is specified, use each organization's audit log.
 - **Filtering and pagination**. Send an encoded `phrase` such as `actor:octocat created:2026-12-01..2026-12-06`. Use `include=all` to include both web and Git events. Follow `Link` entries with `rel="next"` and preserve the opaque cursors. Convert the API's epoch-millisecond timestamps and apply the exact half-open interval after retrieval.
 - **Retention**. Record any part of the requested interval older than the documented 180-day web-event or seven-day Git-event window. Also record the oldest retrieved timestamp when available. A sparse or empty result does not establish the retention boundary. Always send a date filter because the unfiltered API defaults to three months.
 - **Rate limit**. Pace audit requests using the documented limit of 1,750 requests per hour per endpoint and user/IP pair. Honor the observed rate-limit resource and reset headers.
