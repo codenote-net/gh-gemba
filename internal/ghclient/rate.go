@@ -33,11 +33,13 @@ type quota struct {
 }
 
 type rateTransport struct {
-	config  Config
-	next    http.RoundTripper
-	buckets map[bucket]*quota
-	blocked time.Time
-	reason  string
+	config   Config
+	next     http.RoundTripper
+	buckets  map[bucket]*quota
+	blocked  time.Time
+	reason   string
+	requests int
+	waited   time.Duration
 }
 
 // The caller holds the client's request slot through the entire response body.
@@ -62,6 +64,7 @@ func (t *rateTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 		return nil, err
 	}
 	q.lastStart = t.config.Now()
+	t.requests++
 	resp, err := t.next.RoundTrip(req)
 	if err != nil {
 		return nil, err
@@ -122,9 +125,12 @@ func (t *rateTransport) wait(ctx context.Context, until time.Time, reason string
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	if delay := until.Sub(t.config.Now()); delay > 0 {
+	start := t.config.Now()
+	if delay := until.Sub(start); delay > 0 {
 		_, _ = fmt.Fprintf(t.config.WaitLog, "Waiting for %s until %s\n", reason, until.UTC().Format(time.RFC3339Nano))
-		if err := t.config.Sleep(ctx, delay); err != nil {
+		err := t.config.Sleep(ctx, delay)
+		t.waited += max(0, t.config.Now().Sub(start))
+		if err != nil {
 			return err
 		}
 	}

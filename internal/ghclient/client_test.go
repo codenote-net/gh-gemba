@@ -119,6 +119,10 @@ func TestProactiveQuotaWaitUsesOnlyTheMatchingBucket(t *testing.T) {
 			if !slices.Equal(clock.waits, []time.Duration{8 * time.Second}) {
 				t.Fatalf("waits = %v", clock.waits)
 			}
+			stats := client.Stats()
+			if stats.Requests != 3 || stats.Waited != 8*time.Second {
+				t.Fatalf("stats = %+v", stats)
+			}
 			log := clock.log.String()
 			if !strings.Contains(log, resource.name+" quota reset") || !strings.Contains(log, "2026-12-06T12:00:08Z") ||
 				strings.Contains(log, testToken) || strings.Contains(log, "Authorization") {
