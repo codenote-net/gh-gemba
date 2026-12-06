@@ -144,3 +144,16 @@ func TestGraphQLPaginationRequiresProgress(t *testing.T) {
 		t.Fatalf("pagination error = %v, calls = %d", err, calls.Load())
 	}
 }
+
+func TestGraphQLPacingUsesObservedCost(t *testing.T) {
+	client, clock := testClient(t, func(w http.ResponseWriter, _ *http.Request) {
+		quotaReply(w, "graphql", 20, epoch.Add(12*time.Second))
+		jsonReply(w, 200, `{"data":{"rateLimit":{"cost":25,"remaining":1000,"resetAt":"2026-12-06T13:00:00Z"}}}`)
+	}, nil)
+	for range 2 {
+		must(t, client.GraphQL(t.Context(), "query { rateLimit { cost remaining resetAt } }", nil, nil))
+	}
+	if !slices.Equal(clock.waits, []time.Duration{12 * time.Second}) {
+		t.Fatalf("waits = %v, want one wait based on header quota and GraphQL cost", clock.waits)
+	}
+}

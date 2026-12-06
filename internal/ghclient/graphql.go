@@ -115,24 +115,30 @@ func (c *Client) query(ctx context.Context, query string, variables map[string]a
 			return r, errors.New("GitHub GraphQL response has no data or errors")
 		}
 		r.graph = &response
-		if _, _, hasHeaders := quotaHeaders(r.header); !hasHeaders {
-			c.observeGraphQLQuota(response.Data)
-		}
+		_, _, hasHeaders := quotaHeaders(r.header)
+		c.observeGraphQLQuota(response.Data, hasHeaders)
 		return r, nil
 	}, shrink)
 }
 
-func (c *Client) observeGraphQLQuota(data json.RawMessage) {
+func (c *Client) observeGraphQLQuota(data json.RawMessage, hasHeaders bool) {
 	var result struct {
 		RateLimit *struct {
+			Cost      int       `json:"cost"`
 			Remaining *int      `json:"remaining"`
 			ResetAt   time.Time `json:"resetAt"`
 		} `json:"rateLimit"`
 	}
-	if json.Unmarshal(data, &result) == nil && result.RateLimit != nil &&
-		result.RateLimit.Remaining != nil && *result.RateLimit.Remaining >= 0 && !result.RateLimit.ResetAt.IsZero() {
-		q := c.transport.quota(graphql)
-		q.remaining, q.reset = *result.RateLimit.Remaining, result.RateLimit.ResetAt
+	if json.Unmarshal(data, &result) != nil || result.RateLimit == nil {
+		return
+	}
+	observed := result.RateLimit
+	q := c.transport.quota(graphql)
+	if observed.Cost > 0 {
+		q.lastCost = observed.Cost
+	}
+	if !hasHeaders && observed.Remaining != nil && *observed.Remaining >= 0 && !observed.ResetAt.IsZero() {
+		q.remaining, q.reset = *observed.Remaining, observed.ResetAt
 	}
 }
 

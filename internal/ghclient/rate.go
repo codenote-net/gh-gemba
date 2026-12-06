@@ -29,6 +29,7 @@ type quota struct {
 	lastStart time.Time
 	remaining int
 	reset     time.Time
+	lastCost  int
 }
 
 type rateTransport struct {
@@ -54,7 +55,7 @@ func (t *rateTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 	if paced := q.lastStart.Add(interval); paced.After(until) {
 		until, reason = paced, string(resource)+" request spacing"
 	}
-	if (q.remaining == 0 || q.remaining < t.config.Reserve) && q.reset.After(until) {
+	if (q.remaining == 0 || q.remaining < max(t.config.Reserve, q.lastCost)) && q.reset.After(until) {
 		until, reason = q.reset, string(resource)+" quota reset"
 	}
 	if err := t.wait(req.Context(), until, reason); err != nil {
