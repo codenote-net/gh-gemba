@@ -84,7 +84,7 @@ type SkippedSource struct {
 
 // RateLimit summarizes the run's quota observations.
 type RateLimit struct {
-	RESTRemaining    int     `json:"rest_remaining"`
-	GraphQLRemaining int     `json:"graphql_remaining"`
+	RESTRemaining    *int    `json:"rest_remaining"`
+	GraphQLRemaining *int    `json:"graphql_remaining"`
 	WaitedSeconds    float64 `json:"waited_seconds"`
 }
