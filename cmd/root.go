@@ -13,6 +13,6 @@ func NewRootCommand(version string) *cobra.Command {
 		SilenceErrors: true,
 	}
 	command.CompletionOptions.DisableDefaultCmd = true
-	command.AddCommand(newActivityCommand())
+	command.AddCommand(newActivityCommand(version))
 	return command
 }
