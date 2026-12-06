@@ -2,6 +2,7 @@ package normalize
 
 import (
 	"encoding/json"
+	"errors"
 	"strings"
 	"time"
 
@@ -55,6 +56,9 @@ func InlineComment(parent SearchNode, node ReviewComment) (activity.Activity, er
 }
 
 func interaction(parent SearchNode, kind, id, url, actor string, at time.Time, source string, payload any) (activity.Activity, error) {
+	if id == "" {
+		return activity.Activity{}, errors.New("GitHub interaction lacks a node ID")
+	}
 	data, err := json.Marshal(payload)
 	if err != nil {
 		return activity.Activity{}, err

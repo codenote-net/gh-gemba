@@ -21,10 +21,6 @@ const searchQuery = `query($query: String!, $first: Int!, $after: String) {
     nodes {
       __typename
       ... on %s {
-        id number title body state url createdAt
-        author { login }
-        repository { nameWithOwner }
-        labels(first: 100) { nodes { name } pageInfo { hasNextPage endCursor } }
         %s
       }
     }
@@ -45,51 +41,73 @@ const searchLimit = 1000
 
 var errOverSearchLimit = errors.New("GitHub search result limit exceeded")
 
-// Authored retrieves and normalizes a planned search task.
-func Authored(ctx context.Context, client *ghclient.Client, task activity.SearchTask) ([]activity.Activity, error) {
-	// GitHub's inclusive bounds have second precision. Round the lower bound
-	// down and find the last second that intersects the half-open interval.
-	lo := task.From.UTC().Truncate(time.Second)
-	hi := task.To.UTC().Add(-time.Nanosecond).Truncate(time.Second)
-	items, err := searchWindow(ctx, client, task, lo, hi)
+const commonFields = `id number title state url createdAt updatedAt
+  author { login }
+  repository { nameWithOwner }`
+
+const filesFields = `path additions deletions changeType`
+
+func (c *Collector) authored(ctx context.Context, task activity.SearchTask) ([]activity.Activity, error) {
+	typename, extra := "Issue", "closedAt"
+	if task.Type == "pr" {
+		typename = "PullRequest"
+		extra = `closedAt mergedAt additions deletions changedFiles baseRefName headRefName isDraft
+			commits(first: 1) { totalCount }
+			reviews(first: 1) { totalCount }
+			files(first: 25) { nodes { ` + filesFields + ` } pageInfo { hasNextPage endCursor } }`
+	}
+	document := fmt.Sprintf(searchQuery, typename, commonFields+` body comments(first: 1) { totalCount }
+		labels(first: 100) { nodes { name } pageInfo { hasNextPage endCursor } } `+extra)
+	prefix := fmt.Sprintf("type:%s author:%s %s", task.Type, task.User, task.Scope())
+	items, err := c.searchRange(ctx, document, prefix, "created", task.From.Truncate(time.Second), lastSecond(task.To), false)
 	if err != nil {
 		return nil, err
 	}
 	result := make([]activity.Activity, 0, len(items))
 	for _, node := range items {
-		expected := (task.Type == "pr" && node.Typename == "PullRequest") ||
-			(task.Type == "issue" && node.Typename == "Issue")
-		if !expected {
-			return nil, errors.New("GitHub search returned an unexpected item type")
+		if node.Typename != typename || node.CreatedAt.IsZero() {
+			return nil, errors.New("GitHub search returned an incomplete authored item")
 		}
-		if node.CreatedAt.IsZero() {
-			return nil, errors.New("GitHub search returned an item without a creation timestamp")
-		}
-		if node.CreatedAt.Before(task.From) || !node.CreatedAt.Before(task.To) ||
-			!strings.EqualFold(node.Author.Login, task.User) || !strings.EqualFold(node.Repository.NameWithOwner, task.Repo) {
+		if !inPeriod(node.CreatedAt, task) || !strings.EqualFold(node.Author.Login, task.User) ||
+			!task.IncludesRepo(node.Repository.NameWithOwner) {
 			continue
 		}
-		if err := addLabels(ctx, client, &node); err != nil {
-			return nil, err
-		}
-		event, err := normalize.Authored(node)
-		if err != nil {
-			return nil, err
+		event, ok := c.opened[node.ID]
+		if !ok {
+			if err := addLabels(ctx, c.client, &node); err != nil {
+				return nil, err
+			}
+			if err := c.addFiles(ctx, &node); err != nil {
+				return nil, err
+			}
+			event, err = normalize.Authored(node)
+			if err != nil {
+				return nil, err
+			}
+			c.opened[node.ID] = event
+			c.parents[node.ID] = node
 		}
 		result = append(result, event)
 	}
 	return result, nil
 }
 
-func searchWindow(ctx context.Context, client *ghclient.Client, task activity.SearchTask, lo, hi time.Time) ([]normalize.SearchNode, error) {
-	query := fmt.Sprintf("type:%s author:%s repo:%s created:%s..%s", task.Type, task.User, task.Repo,
-		lo.Format(time.RFC3339), hi.Format(time.RFC3339))
-	var matches []normalize.SearchNode
-	document := fmt.Sprintf(searchQuery, "Issue", "closedAt")
-	if task.Type == "pr" {
-		document = fmt.Sprintf(searchQuery, "PullRequest", "mergedAt additions deletions changedFiles baseRefName headRefName")
+func lastSecond(t time.Time) time.Time {
+	return t.UTC().Add(-time.Nanosecond).Truncate(time.Second)
+}
+
+func inPeriod(t time.Time, task activity.SearchTask) bool {
+	return !t.IsZero() && !t.Before(task.From) && t.Before(task.To)
+}
+
+func (c *Collector) searchRange(ctx context.Context, document, prefix, field string, lo, hi time.Time, openEnd bool) ([]normalize.SearchNode, error) {
+	bounds := lo.Format(time.RFC3339) + ".." + hi.Format(time.RFC3339)
+	if openEnd {
+		bounds = ">=" + lo.Format(time.RFC3339)
 	}
-	err := client.PaginateGraphQL(ctx, document, map[string]any{"query": query}, 25,
+	query := prefix + " " + field + ":" + bounds
+	var matches []normalize.SearchNode
+	err := c.client.PaginateGraphQL(ctx, document, map[string]any{"query": query}, 25,
 		func(data json.RawMessage) (ghclient.PageInfo, error) {
 			var response struct {
 				Search *struct {
@@ -114,17 +132,33 @@ func searchWindow(ctx context.Context, client *ghclient.Client, task activity.Se
 	if !lo.Before(hi) {
 		return nil, fmt.Errorf("GitHub search exceeds %d results in one second at %s", searchLimit, lo.Format(time.RFC3339))
 	}
-	// Compute the midpoint in whole seconds without overflowing a time.Duration.
 	mid := time.Unix(lo.Unix()+(hi.Unix()-lo.Unix())/2, 0).UTC()
-	left, err := searchWindow(ctx, client, task, lo, mid)
+	left, err := c.searchRange(ctx, document, prefix, field, lo, mid, false)
 	if err != nil {
 		return nil, err
 	}
-	right, err := searchWindow(ctx, client, task, mid.Add(time.Second), hi)
+	right, err := c.searchRange(ctx, document, prefix, field, mid.Add(time.Second), hi, openEnd)
 	if err != nil {
 		return nil, err
 	}
 	return append(left, right...), nil
+}
+
+func (c *Collector) addFiles(ctx context.Context, node *normalize.SearchNode) error {
+	if node.Files.PageInfo.HasNextPage {
+		if node.Files.PageInfo.EndCursor == "" {
+			return errors.New("GitHub file response lacks a continuation cursor")
+		}
+		err := nodePages(ctx, c.client, node.ID, "PullRequest", "files", filesFields,
+			node.Files.PageInfo.EndCursor, func(file normalize.ChangedFile) {
+				node.Files.Nodes = append(node.Files.Nodes, file)
+			})
+		if err != nil {
+			return err
+		}
+	}
+	node.FilesTruncated = len(node.Files.Nodes) < node.ChangedFiles
+	return nil
 }
 
 func addLabels(ctx context.Context, client *ghclient.Client, node *normalize.SearchNode) error {

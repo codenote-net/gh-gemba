@@ -91,7 +91,7 @@ func TestSearchSplitsPaginatesAndFilters(t *testing.T) {
 		}
 	})
 	from := time.Date(2026, 10, 1, 0, 0, 0, 0, time.UTC)
-	result, err := Authored(t.Context(), client, activity.SearchTask{
+	result, err := New(client, nil, time.Now()).Run(t.Context(), activity.SearchTask{
 		Type: "issue", Repo: "acme/api", User: "octocat", From: from, To: from.Add(4 * time.Second),
 	})
 	if err != nil {
@@ -130,7 +130,7 @@ func TestSearchReportsUnsplittableWindow(t *testing.T) {
 		_, _ = fmt.Fprint(w, `{"data":{"search":{"issueCount":1001,"nodes":[]}}}`)
 	})
 	from := time.Date(2026, 10, 1, 0, 0, 0, 1, time.UTC)
-	_, err := Authored(t.Context(), client, activity.SearchTask{
+	_, err := New(client, nil, time.Now()).Run(t.Context(), activity.SearchTask{
 		Type: "pr", Repo: "acme/api", User: "octocat", From: from, To: from.Add(300 * time.Millisecond),
 	})
 	if err == nil || !strings.Contains(err.Error(), "1000 results in one second") {
