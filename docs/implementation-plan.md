@@ -32,9 +32,9 @@ Write all content that goes into the repository in English. This includes:
 
 This plan was drafted in Japanese and is to be translated into English when added to the repository.
 
-### Assumptions about the API
+### API verification
 
-The API details in this plan, such as limits, retention periods, and scope names, were written from memory and have yet to be verified against the live API. At the start of M1, verify the items in section 9, “What to verify before implementation.”
+Section 9 records the official references, live observations, and checks still blocked by permissions or missing fixtures. Use those results when implementing the shared client and collectors.
 
 ### Prior implementation
 
@@ -105,7 +105,7 @@ At least one scope is required. When multiple scopes are specified, take their u
 | Issue creation | GraphQL search `type:issue author:U <scope> created:A..B` | |
 | Review | Find candidates with GraphQL search `type:pr reviewed-by:U <scope> updated:>=from`, fetch each PR's reviews, and filter by author and timestamp | |
 | Comment | Find candidates with GraphQL search `commenter:U <scope> updated:>=from`, fetch issue comments and review comments, and filter them | |
-| Commit | Identify the target repositories, then call `GET /repos/{o}/{r}/commits?author=U&since=&until=` | See 4.3 |
+| Commit | Identify the target repositories, then page `GET /repos/{o}/{r}/commits?author=U` and filter by author timestamp locally | See 4.3 |
 | Discussion | GraphQL search `type: DISCUSSION` (`author:` / `commenter:`) | |
 | Audit log | `GET /enterprises/{e}/audit-log` and `GET /orgs/{o}/audit-log` (`phrase=actor:U created:A..B`) | See 4.4 |
 
@@ -113,8 +113,9 @@ At least one scope is required. When multiple scopes are specified, take their u
 
 ### 4.2 Handling search
 
-- **1,000-result limit**. Check `issueCount` first. If it exceeds 1,000, split the date window in two. Repeat until each window has at most 1,000 results.
-- **Why use `updated:>=from`**. `commenter:` and `reviewed-by:` have no filter for when the activity occurred. When an item has activity during the period, `updated_at >= from` is always true. Use only the lower bound to find candidates, then filter their activity by timestamp. Adding `updated:<to` would miss in-period activity on items updated after the period ended.
+- **1,000-result limit**. Plan splits using `issueCount`, `discussionCount`, or REST `total_count` as appropriate. These counts can exceed the number of retrievable results. Bisect the applicable search window when the count exceeds 1,000. Also split or retry REST searches that report `incomplete_results`. If a saturated window cannot be split further at search precision, subdivide by repository where possible and record any remaining coverage gap in the manifest.
+- **Creation versus update windows**. For creations, partition by `created:`. For comments and reviews, use `updated:>=from` as a candidate heuristic and fetch activity to check the actual actor and event timestamp. When splitting by `updated:`, cover candidate updates after `to` through the start of the run as well. An item with in-period activity can be updated after the requested interval. Search indexing and candidate selection can leave gaps, so treat these results as best effort.
+- **Time boundaries**. Normalize query bounds to UTC and round outward when an endpoint supports only whole seconds or dates. Search ranges may include their endpoints. Apply the exact half-open `[from, to)` interval to retrieved activity and deduplicate overlapping boundary results.
 - **Duplicate candidates**. Results from author, commenter, and reviewed-by searches overlap. Merge them by PR or issue node ID, then fetch details once per item.
 
 ### 4.3 Commits
@@ -122,31 +123,32 @@ At least one scope is required. When multiple scopes are specified, take their u
 Search alone misses some commits, so use the union of the following sources to identify target repositories.
 
 1. Repositories explicitly specified with `--repo`.
-2. Repositories returned by GraphQL `contributionsCollection(from, to, organizationID).commitContributionsByRepository` (a maximum range of one year and a limit on the number of repositories).
+2. Repositories returned by GraphQL `contributionsCollection(from, to, organizationID).commitContributionsByRepository(maxRepositories: 100)`. Query windows no longer than one year and apply `organizationID` where appropriate. Compare the returned repository count with `totalRepositoriesWithContributedCommits`. Split time windows further when the 100-repository cap truncates the list, and record any unresolved gap. The list has no repository cursor. Restricted contribution counts cannot identify hidden repositories.
 3. Repositories of PRs found in 4.1.
 4. Repositories found by commit search `author:U org:O author-date:A..B` (default branches only, with a 1,000-result limit).
 
-Then list commits for each repository, add commits from PRs opened by the user, and deduplicate by SHA.
+Then list commits for each repository, add commits from PRs opened by the user, and deduplicate by repository and SHA. The list endpoint starts from the default branch unless `sha` selects a branch or revision. Use the author timestamp as the activity timestamp. A public fixture with differing timestamps matched an equality window at its committer time, while the same window at its author time returned no match. To preserve author-time coverage, page the author-filtered listing without server-side time bounds and apply `[from, to)` locally. Keep the documented server bounds for cases explicitly based on committer time.
 
 Document these limitations in the manifest.
 
-- Commits on non-default branches that are outside a PR cannot be retrieved.
-- Commits whose email address is unlinked from the account do not match `author=U`.
+- The planned discovery paths can miss commits reachable only from non-default branches and absent from the PRs inspected.
+- Account-based author filtering can miss commits whose author identity GitHub cannot associate with the requested login. The list endpoint also accepts an email address, while the CLI collects by user login.
 
 ### 4.4 Audit log
 
-- **Permissions**. Enterprise audit logs require an enterprise owner, and organization audit logs require an organization owner. The token needs the `read:audit_log` scope. If the scope is missing, suggest `gh auth refresh -s read:audit_log`.
-- **Missing permissions**. On a 403 or 404, skip the source, record the reason and how to resolve it in the manifest, and continue.
-- **Scope**. When `--enterprise` is specified, query the enterprise audit log once. It includes the enterprise's organizations. When only `--org` is specified, query each organization's audit log.
-- **Retention**. If the requested period extends beyond the retention window, record the oldest retrieved timestamp in the manifest.
-- **Rate limit**. The audit log API has its own limit, so give it a dedicated throttle.
+- **Permissions**. The enterprise REST endpoint requires enterprise administrator access. The organization endpoint requires organization owner access for classic/OAuth credentials. GitHub documents `read:audit_log` for these scoped tokens. When the active GitHub CLI token lacks the scope, suggest `gh auth refresh --hostname github.com -s read:audit_log` for users with the necessary role. Supported fine-grained credentials for the organization endpoint need Administration read permission. GitHub excludes fine-grained and GitHub App tokens from the enterprise endpoint.
+- **Missing permissions**. Classify quota and SSO responses before interpreting a 403 or 404 as an access failure. Record the actual evidence and any applicable remediation when skipping a source. A generic denial alone cannot distinguish a missing role from a missing scope.
+- **Scope**. When `--enterprise` is specified, use the enterprise audit log as the source for its organizations. When only `--org` is specified, use each organization's audit log.
+- **Filtering and pagination**. Send an encoded `phrase` such as `actor:octocat created:2026-12-01..2026-12-06`. Use `include=all` to include both web and Git events. Follow `Link` entries with `rel="next"` and preserve the opaque cursors. Convert the API's epoch-millisecond timestamps and apply the exact half-open interval after retrieval.
+- **Retention**. Record any part of the requested interval older than the documented 180-day web-event or seven-day Git-event window. Also record the oldest retrieved timestamp when available. A sparse or empty result does not establish the retention boundary. Always send a date filter because the unfiltered API defaults to three months.
+- **Rate limit**. Pace audit requests using the documented limit of 1,750 requests per hour per endpoint and user/IP pair. Honor the observed rate-limit resource and reset headers.
 - **Overlap**. Some audit log events describe the same actions as activities such as PR creation. Keep them as a separate type (`type: "audit"`) without merging them.
 
 ### 4.5 Expanding an enterprise to its organizations
 
-- List organizations with GraphQL `enterprise(slug: E).organizations`.
+- Page GraphQL `enterprise(slug: E).organizations` using `pageInfo.hasNextPage` and `endCursor`. A scoped enterprise read worked in live verification. Treat visibility and the minimum non-owner role as unresolved.
 - If enumeration fails, for example because of insufficient permissions, return an error asking for an explicit `--org`. If `--org` was also given, continue with just those organizations and record the fallback in the manifest.
-- Detect organizations lacking SAML SSO authorization from response headers, skip them, and print the authorization URL in the manifest and stderr.
+- For REST responses, distinguish an `X-GitHub-SSO` authorization URL from a `partial-results` list of organization IDs. Record skipped scopes and the reason in the manifest. Show the authorization URL to the operator on stderr when provided. Keep the temporary authorization URL out of exported data and record partial coverage when the API returns only organization IDs.
 
 ## 5. Output specification
 
@@ -211,7 +213,7 @@ IDs use `type + ":" + node ID`. Commits use `repo + "@" + sha`, and audit events
   "tasks": [{"id": "search.pr.author:acme:2026-10-01..2026-12-01", "status": "done", "requests": 3, "items": 42}],
   "skipped": [{"source": "audit.enterprise", "reason": "403 forbidden",
                "hint": "Requires enterprise owner role and the read:audit_log scope"}],
-  "caveats": ["Commits on non-default branches without a pull request are not included"],
+  "caveats": ["Commit discovery can miss commits reachable only from non-default branches"],
   "rate_limit": {"rest_remaining": 4321, "graphql_remaining": 4010, "waited_seconds": 95}
 }
 ```
@@ -226,24 +228,25 @@ This is the first file the agent should read. Document field meanings, the list 
 
 ### 6.1 Rate limits
 
-- **Sequential execution**. Send only one request at a time. Avoid concurrent access, a primary cause of secondary rate limits.
-- **Throttling per bucket**. Manage core, search, graphql, and audit_log separately.
-- **Proactive waiting**. Record `x-ratelimit-remaining` and `x-ratelimit-reset` from responses. When the remaining quota drops below the threshold, wait until reset. Include `rateLimit { cost remaining resetAt }` in every GraphQL query.
-- **Search spacing**. Apply the minimum delay between requests needed to stay within the per-minute limit.
+- **Sequential execution**. Send one request at a time and pace requests even when running sequentially. Secondary limits also account for per-endpoint points, CPU time, and other server-side factors.
+- **Throttling per bucket**. Track `core`, REST `search`, `graphql`, and `audit_log` by the response's `x-ratelimit-resource`. GraphQL search uses GraphQL points and is separate from the REST search quota.
+- **Proactive waiting**. Read `x-ratelimit-remaining` and `x-ratelimit-reset` from responses and wait when the applicable budget approaches exhaustion. Use `rateLimit { cost remaining resetAt }` in GraphQL queries when the operation's cost is needed. Read quota state from response headers when available and avoid polling `/rate_limit`.
+- **Search spacing**. Pace authenticated non-code REST search below 30 requests per minute. Budget GraphQL by points and adjust pacing using response cost and secondary-limit signals.
+- **Transport and classification**. Inject the shared transport through `api.ClientOptions.Transport` to observe rate and SSO headers. Keep retry decisions at the client wrapper, where REST and GraphQL `DoWithContext` errors can be classified alongside HTTP status and any decoded partial data. Detect GraphQL rate-limit errors even on HTTP 200.
 - **Wait visibility**. When waiting begins, report the reason and the planned resume time on stderr.
 
 ### 6.2 Retries
 
 | Condition | Response |
 |---|---|
-| 403 / 429 with `retry-after` | Wait that many seconds and retry |
-| 403 / 429 with `x-ratelimit-remaining: 0` | Wait until `x-ratelimit-reset` and retry |
-| Secondary rate limit (no header) | Use exponential backoff with jitter, starting at 60 seconds |
+| Rate limit with `retry-after` | Wait at least that many seconds before retrying |
+| Primary quota exhausted with `x-ratelimit-remaining: 0` | Wait until `x-ratelimit-reset` and retry, including when GraphQL reports the failure in an HTTP 200 body |
+| Secondary rate limit without timing headers | Wait at least 60 seconds and use bounded exponential backoff with jitter for repeated failures |
 | 500 / 502 / 503 / 504, network error, or timeout | Use exponential backoff with jitter, with up to five retries |
-| Partial GraphQL error or timeout | Halve the page size and retry |
+| GraphQL resource-limit error or timeout | Halve the page size and retry within the retry budget. Inspect other GraphQL errors by type and path, and record any unresolved partial coverage |
 | 401 | Exit immediately with an authentication error |
-| 403 (insufficient permission or missing SSO authorization), or 404 | Skip the task and record it in the manifest |
-| 422 | Mark the query as faulty and fail the task without retrying |
+| 403 or 404 indicating a permission or SSO failure | Skip the task and record it in the manifest after classifying any rate-limit evidence |
+| 422 | Split a search that hit the result cap. Fail a malformed query without retrying |
 
 Mark tasks that exhaust their retries as `failed`, continue with the rest, and finish with exit code 2. On rerun, retry only the failed tasks.
 
@@ -298,7 +301,7 @@ Future features should only need a new `cmd/<name>.go` and `internal/<name>/`, w
 
 ### M1: Shared client and store
 
-- Verify section 9, “What to verify before implementation,” against the live API and update this plan.
+- Use the API verification in section 9. Recheck permission-dependent cases with suitable fixtures before relying on those behaviors.
 - `internal/ghclient` provides per-bucket throttling, retries, and REST and GraphQL pagination.
 - `internal/store` provides task checkpoints, the spool, atomic writes, and final output assembly.
 - **Completion criteria**. `httptest` tests pass for rate-limit waiting, the different retry cases, and resumption after interruption.
@@ -332,20 +335,27 @@ Future features should only need a new `cmd/<name>.go` and `internal/<name>/`, w
 - Use conditional requests with ETags to reduce the cost of recollecting data.
 - Collect data for multiple users in a single invocation.
 
-## 9. What to verify before implementation
+## 9. API verification before implementation
 
-At the start of M1, check these items against the live API and the documentation.
+Live checks used read-only calls on github.com. Public data supplied the controls for search, contributions, and commits. The status applies to the specific behavior in each row. **Verified** means a live call or the pinned library source confirmed the stated result. **Documented only** means the behavior is documented and the live exercise did not reproduce it. **Unverified** means a required credential, role, or fixture was unavailable.
 
-| Item | What to verify |
-|---|---|
-| Search rate limits | The per-minute limit and how GraphQL search cost is calculated |
-| Search queries | Whether `commenter:` and `reviewed-by:` work as expected in combination with `org:` and `updated:` |
-| `contributionsCollection` | Maximum time range, maximum number of repositories in `commitContributionsByRepository`, and handling of private repositories |
-| Audit log API | Required scopes, `phrase` syntax (`actor:` and range syntax for `created:`), pagination method, the dedicated rate limit, and the retention period |
-| Listing an enterprise's organizations | What members without owner privileges can retrieve |
-| Missing SSO authorization | The error shape and contents of the `X-GitHub-SSO` header |
-| Secondary rate limits | Whether sequential requests are sufficient or additional spacing is necessary |
-| `go-gh` | How to insert a custom transport and the types of GraphQL errors |
+| Item | Official documentation or pinned source | Live observation or source result | Checked | Status |
+|---|---|---|---|---|
+| REST search rate and cap | Authenticated non-code search is limited to 30 requests per minute. A search query exposes at most 1,000 results. [REST search](https://docs.github.com/en/rest/search/search) | Issue and commit search responses reported `x-ratelimit-resource: search` and `x-ratelimit-limit: 30`. An issue search requesting results beyond 1,000 returned HTTP 422. | 2026-12-06 | Verified |
+| GraphQL search cost and cap | GraphQL search uses the GraphQL primary point budget. Estimate the cost from the requests needed for each unique connection, divide by 100, round to the nearest integer, and apply a minimum of one point. Search exposes up to 1,000 nodes. [GraphQL limits](https://docs.github.com/en/graphql/overview/rate-limits-and-query-limits-for-the-graphql-api), [GraphQL search](https://docs.github.com/en/graphql/reference/search) | Eight aliased one-node searches in one operation reported `rateLimit.cost: 1` and the `graphql` resource. Some `issueCount` values exceeded 1,000. The pagination cutoff itself was checked on REST. | 2026-12-06 | Verified for cost and count. GraphQL pagination cutoff documented only |
+| Issue and PR search qualifiers | `author:`, `commenter:`, and `reviewed-by:` select candidates. Search supports scope qualifiers, creation and update dates, date ranges, and ISO 8601 offsets. [Issue and PR search](https://docs.github.com/en/search-github/searching-on-github/searching-issues-and-pull-requests), [Search syntax](https://docs.github.com/en/search-github/getting-started-with-searching-on-github/understanding-the-search-syntax) | Six public control searches returned results with the expected `Issue` or `PullRequest` node type. The author searches used `created:` and the commenter and reviewer searches used `updated:`, each tested with `org:` and `repo:`. Equivalent UTC and `+09:00` ranges each returned 14 matches. This exercise checked search behavior on public data. | 2026-12-06 | Verified |
+| Discussion search | GraphQL has a `DISCUSSION` search type and `discussionCount`. GitHub documents `author:` and `commenter:` for discussion search. [GraphQL search](https://docs.github.com/en/graphql/reference/search), [Discussion search](https://docs.github.com/en/search-github/searching-on-github/searching-for-discussions) | A scoped public query with `type: DISCUSSION` returned `discussionCount` and a `Discussion` node. Actor qualifier results were outside that probe. | 2026-12-06 | Verified for result shape. Actor qualifiers documented only |
+| Contribution time and repository limits | `from` and `to` are inclusive. `organizationID` narrows the collection to an organization. `maxRepositories` defaults to 25. [GraphQL users](https://docs.github.com/en/graphql/reference/users#contributionscollection) | A range longer than one year returned HTTP 200 with a GraphQL `VALIDATION` error. The default returned 25 of 26 visible repositories, `maxRepositories: 100` returned all 26, and `101` returned `ARGUMENT_LIMIT`. The organization filter returned three repositories, all owned by the requested organization. | 2026-12-06 | Verified |
+| Private contributions | `restrictedContributionsCount` counts contributions inaccessible to the viewer when the user shares private contribution counts. [GraphQL users](https://docs.github.com/en/graphql/reference/users#contributionscollection) | A public profile returned a nonzero restricted count while the returned repository entries were public. The behavior for a repository visible through a private grant was outside the public control. | 2026-12-06 | Verified for restricted counts. Authorized private repository case unverified |
+| REST commit listing | `author` takes a GitHub login or email address. `sha` selects a starting branch or SHA and defaults to the default branch. `since` and `until` take UTC timestamps with a documented supported range from 1970 through 2099. [List commits](https://docs.github.com/en/rest/commits/commits#list-commits) | A public list request with all three filters returned ten commits attributed to the requested login and a pagination `Link` header. A separate public commit with different author and committer timestamps was returned when both bounds equaled its committer timestamp. It was absent when both equaled its author timestamp. | 2026-12-06 | Verified for filter acceptance and committer-time equality on the sampled commit |
+| Commit search | REST commit search searches the default branch. The 1,000-result REST search cap also applies. [Commit search](https://docs.github.com/en/rest/search/search#search-commits), [Commit search qualifiers](https://docs.github.com/en/search-github/searching-on-github/searching-commits) | The public `author:`, `repo:`, and `author-date:` query returned 56 matches, `incomplete_results: false`, and one result on the requested page. Branch exclusion and the cap were not tested separately for commit search. | 2026-12-06 | Verified for qualifier acceptance. Branch exclusion and commit-specific cap documented only |
+| Audit log access | The enterprise endpoint requires an enterprise administrator and documents `read:audit_log` for classic/OAuth scopes. Its reference excludes fine-grained and GitHub App tokens. The organization endpoint requires organization-owner access and documents `read:audit_log` for classic/OAuth tokens, or organization Administration read permission for supported fine-grained token types. [Enterprise endpoint](https://docs.github.com/en/enterprise-cloud@latest/rest/enterprise-admin/audit-log#get-the-audit-log-for-an-enterprise), [Organization endpoint](https://docs.github.com/en/enterprise-cloud@latest/rest/orgs/orgs#get-the-audit-log-for-an-organization) | The enterprise probe returned HTTP 403 with `message`, `documentation_url`, and `status` fields. The active scoped token lacked `read:audit_log`. Successful access to either endpoint requires a suitable credential and role. | 2026-12-06 | Unverified |
+| Audit log filters, pagination, and retention | Use an encoded `phrase` with `actor:` and a `created:` interval, and follow the `Link` header's cursor URLs (`after` / `before`). Web events are available for 180 days and Git events for seven days. The default query window is three months. Git events require `include=git` or `include=all`. [Enterprise audit log API guide](https://docs.github.com/en/enterprise-cloud@latest/admin/monitoring-activity-in-your-enterprise/reviewing-audit-logs-for-your-enterprise/using-the-audit-log-api-for-your-enterprise), [Organization audit log guide](https://docs.github.com/en/enterprise-cloud@latest/organizations/keeping-your-organization-secure/managing-security-settings-for-your-organization/reviewing-the-audit-log-for-your-organization) | Access was blocked before a successful filtered or paginated response could be inspected. | 2026-12-06 | Unverified |
+| Audit log rate | Each endpoint is limited to 1,750 requests per hour per user and IP pair. [Enterprise audit log API guide](https://docs.github.com/en/enterprise-cloud@latest/admin/monitoring-activity-in-your-enterprise/reviewing-audit-logs-for-your-enterprise/using-the-audit-log-api-for-your-enterprise) | Even the denied probe reported `x-ratelimit-resource: audit_log` and `x-ratelimit-limit: 1750`. | 2026-12-06 | Verified for bucket and limit |
+| Enterprise organization enumeration | `enterprise(slug:).organizations` is a paginated `OrganizationConnection`. `read:enterprise` covers enterprise profile reads. The explicit owner restriction in the schema applies to `ownerInfo`. [Enterprise schema](https://docs.github.com/en/graphql/reference/enterprise-admin#enterprise), [Enterprise authentication guide](https://docs.github.com/en/enterprise-cloud@latest/graphql/guides/managing-enterprise-accounts) | A token with `read:enterprise` returned HTTP 200, an `Organization` node, `totalCount`, and `pageInfo.hasNextPage: true`. The minimum role and the result for a non-owner were not determined. | 2026-12-06 | Verified for response shape and working scope. Minimum role unverified |
+| Missing SAML SSO authorization | A classic PAT missing organization authorization can receive 403 or 404. A 403 can carry an authorization URL in `X-GitHub-SSO`. Multi-organization requests can return partial results with `X-GitHub-SSO: partial-results; organizations=…`. [REST authentication](https://docs.github.com/en/rest/authentication/authenticating-to-the-rest-api#personal-access-tokens-and-saml-sso) | No unauthorized SSO fixture was available. | 2026-12-06 | Documented only |
+| Secondary rate limits | GitHub documents a shared ceiling of 100 concurrent requests, 900 REST points per minute per endpoint, and 2,000 GraphQL points per minute. A typical REST GET or GraphQL query costs one secondary point. CPU and undisclosed limits also apply. GitHub recommends serial calls, honoring `retry-after` and exhausted primary reset times, then waiting at least one minute for a headerless secondary limit. [REST rate limits](https://docs.github.com/en/rest/using-the-rest-api/rate-limits-for-the-rest-api#about-secondary-rate-limits), [REST best practices](https://docs.github.com/en/rest/using-the-rest-api/best-practices-for-using-the-rest-api#avoid-concurrent-requests) | The low-volume probes did not reproduce secondary throttling. They do not establish that serial requests alone are sufficient. | 2026-12-06 | Documented only |
+| `go-gh` transport and errors | [v2.17.1 client options](https://github.com/cli/go-gh/blob/v2.17.1/pkg/api/client_options.go), [HTTP transport](https://github.com/cli/go-gh/blob/v2.17.1/pkg/api/http_client.go), [GraphQL client](https://github.com/cli/go-gh/blob/v2.17.1/pkg/api/graphql_client.go), [Error types](https://github.com/cli/go-gh/blob/v2.17.1/pkg/api/errors.go) | The version in `go.mod` accepts an `http.RoundTripper` in `api.ClientOptions.Transport` for both clients. REST and GraphQL `DoWithContext` return `*api.HTTPError` for HTTP failures. GraphQL execution errors return `*api.GraphQLError`, and `DoWithContext` decodes partial `data` before returning the error. The struct-based `QueryWithContext` translates GraphQL errors and leaves other errors to the underlying client. | 2026-12-06 | Verified from pinned source |
 
 ## 10. Security and privacy
 
