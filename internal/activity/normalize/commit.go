@@ -10,13 +10,14 @@ import (
 
 // CommitData is the common payload from commit listings and pull requests.
 type CommitData struct {
-	SHA         string    `json:"sha"`
-	Message     string    `json:"message"`
-	AuthoredAt  time.Time `json:"authored_at"`
-	CommittedAt time.Time `json:"committed_at"`
-	Additions   int       `json:"additions"`
-	Deletions   int       `json:"deletions"`
-	PRNumber    int       `json:"pr_number,omitempty"`
+	SHA           string    `json:"sha"`
+	Message       string    `json:"message"`
+	AuthoredAt    time.Time `json:"authored_at"`
+	CommittedAt   time.Time `json:"committed_at"`
+	Additions     int       `json:"additions"`
+	Deletions     int       `json:"deletions"`
+	PRNumber      int       `json:"pr_number,omitempty"`
+	MergePRNumber int       `json:"merge_pr_number,omitempty"`
 }
 
 func Commit(repo, actor, url string, data CommitData, sources []string) (activity.Activity, error) {

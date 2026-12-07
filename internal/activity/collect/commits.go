@@ -204,7 +204,7 @@ func (c *Collector) loadDefaultCommits(ctx context.Context, task activity.Search
 		}
 	}
 	for batch := range slices.Chunk(pending, 50) {
-		if err := c.commitStats(ctx, repo, batch); err != nil {
+		if err := c.commitMetadata(ctx, repo, batch); err != nil {
 			return nil, err
 		}
 	}
@@ -212,27 +212,101 @@ func (c *Collector) loadDefaultCommits(ctx context.Context, task activity.Search
 	return records, nil
 }
 
-func (c *Collector) commitStats(ctx context.Context, repo string, batch []*commitRecord) error {
+func (c *Collector) commitMetadata(ctx context.Context, repo string, batch []*commitRecord) error {
 	var fields strings.Builder
 	for i, record := range batch {
-		fmt.Fprintf(&fields, "c%d: object(oid:%s) { ... on Commit { additions deletions } }\n", i, strconv.Quote(record.data.SHA))
+		fmt.Fprintf(&fields, `c%d: object(oid:%s) { ... on Commit {
+			additions deletions
+			associatedPullRequests(first:10) {
+				pageInfo { hasNextPage }
+				nodes { number merged baseRefName repository { nameWithOwner } mergeCommit { oid } }
+			}
+		} }
+`, i, strconv.Quote(record.data.SHA))
 	}
-	query := `query($owner:String!, $repo:String!) { repository(owner:$owner,name:$repo) { ` + fields.String() + ` } rateLimit { cost remaining resetAt } }`
+	query := `query($owner:String!, $repo:String!) { repository(owner:$owner,name:$repo) {
+		defaultBranchRef { name }
+		` + fields.String() + ` } rateLimit { cost remaining resetAt } }`
 	owner, name, _ := strings.Cut(repo, "/")
-	var reply struct {
-		Repository map[string]*struct{ Additions, Deletions int }
+	var reply struct{ Repository map[string]json.RawMessage }
+	err := c.client.GraphQL(ctx, query, map[string]any{"owner": owner, "repo": name}, &reply)
+	unavailable := make(map[string]bool)
+	if err != nil {
+		var partial *ghclient.GraphQLError
+		if !errors.As(err, &partial) || !partial.Partial || len(partial.Fields) == 0 {
+			return err
+		}
+		for _, field := range partial.Fields {
+			if len(field.Path) < 3 || field.Path[0] != "repository" || field.Path[2] != "associatedPullRequests" {
+				return err
+			}
+			alias, ok := field.Path[1].(string)
+			if !ok {
+				return err
+			}
+			unavailable[alias] = true
+		}
 	}
-	if err := c.client.GraphQL(ctx, query, map[string]any{"owner": owner, "repo": name}, &reply); err != nil {
-		return err
+	var branch struct{ Name string }
+	if raw := reply.Repository["defaultBranchRef"]; len(raw) != 0 {
+		if err := json.Unmarshal(raw, &branch); err != nil {
+			return err
+		}
 	}
 	for i, record := range batch {
-		stats := reply.Repository[fmt.Sprintf("c%d", i)]
-		if stats == nil {
+		alias := fmt.Sprintf("c%d", i)
+		var stats *struct {
+			Additions, Deletions   int
+			AssociatedPullRequests *connection[mergePullRequest]
+		}
+		if raw := reply.Repository[alias]; len(raw) == 0 || json.Unmarshal(raw, &stats) != nil || stats == nil {
 			return errors.New("GitHub returned incomplete commit statistics")
 		}
 		record.data.Additions, record.data.Deletions = stats.Additions, stats.Deletions
+		if !unavailable[alias] {
+			record.data.MergePRNumber = mergePRNumber(repo, branch.Name, record.data.SHA, stats.AssociatedPullRequests)
+		}
 	}
 	return nil
+}
+
+type mergePullRequest struct {
+	Number      int
+	Merged      bool
+	BaseRefName string
+	Repository  struct{ NameWithOwner string }
+	MergeCommit *struct{ OID string }
+}
+
+func mergePRNumber(repo, branch, sha string, associated *connection[mergePullRequest]) int {
+	if branch == "" || associated == nil || associated.PageInfo.HasNextPage {
+		return 0
+	}
+	var eligible, exact int
+	for _, pr := range associated.Nodes {
+		if !pr.Merged || pr.Number <= 0 || pr.BaseRefName != branch ||
+			!strings.EqualFold(pr.Repository.NameWithOwner, repo) {
+			continue
+		}
+		// GitHub identifies earlier rewritten rebase commits by association,
+		// whereas mergeCommit points to the resulting tip.
+		if eligible != 0 && eligible != pr.Number {
+			eligible = -1
+		} else {
+			eligible = pr.Number
+		}
+		if pr.MergeCommit != nil && pr.MergeCommit.OID == sha {
+			if exact != 0 && exact != pr.Number {
+				exact = -1
+			} else {
+				exact = pr.Number
+			}
+		}
+	}
+	if exact != 0 {
+		return max(0, exact)
+	}
+	return max(0, eligible)
 }
 
 // CoverageGap reports an incomplete source alongside usable results.
