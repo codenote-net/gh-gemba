@@ -111,7 +111,7 @@ func runCollectionTasks(cmd *cobra.Command, version, out string, params activity
 		manifest.Caveats = append(manifest.Caveats,
 			"Commits on non-default branches without a pull request can be missed.",
 			"Commits whose author email is not linked to the GitHub account can be missed.",
-			"Squash merges can include both the pull request commits and the merged commit under different SHAs.")
+			"Squash and rebase merges can produce different SHAs for the same work. Check merge_pr_number and merge_pr_commits_in_output before counting commit rows. Unlinked commits may still overlap.")
 	}
 	if slices.Contains(params.Types, "review") || slices.Contains(params.Types, "comment") {
 		manifest.Caveats = append(manifest.Caveats, "Reviews and comments depend on GitHub candidate search coverage.")

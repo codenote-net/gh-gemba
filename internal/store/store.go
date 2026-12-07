@@ -157,8 +157,23 @@ func (s *Store) WriteOutputs(manifest activity.Manifest, schema string) error {
 	for _, entry := range entries {
 		manifest.Counts[entry.Type]++
 	}
+	index, err := activityIndex(entries)
+	if err != nil {
+		return err
+	}
+	manifest.Files = make(map[string]activity.OutputFile)
 	if err := writeJSONL(filepath.Join(s.dir, "activities.jsonl"), entries); err != nil {
 		return fmt.Errorf("write activities: %w", err)
+	}
+	if err := writeJSONL(filepath.Join(s.dir, "index.jsonl"), index); err != nil {
+		return fmt.Errorf("write index: %w", err)
+	}
+	for _, name := range []string{"activities.jsonl", "index.jsonl"} {
+		info, err := os.Stat(filepath.Join(s.dir, name))
+		if err != nil {
+			return err
+		}
+		manifest.Files[name] = activity.OutputFile{Records: len(entries), Bytes: info.Size()}
 	}
 	if err := atomicWrite(filepath.Join(s.dir, "SCHEMA.md"), func(w io.Writer) error {
 		_, err := io.WriteString(w, schema)
@@ -166,11 +181,28 @@ func (s *Store) WriteOutputs(manifest activity.Manifest, schema string) error {
 	}); err != nil {
 		return fmt.Errorf("write schema: %w", err)
 	}
+	manifest.Files["SCHEMA.md"] = activity.OutputFile{Bytes: int64(len(schema))}
 	return atomicWrite(filepath.Join(s.dir, "manifest.json"), func(w io.Writer) error {
-		encoder := json.NewEncoder(w)
-		encoder.SetIndent("", "  ")
-		return encoder.Encode(manifest)
+		return writeManifest(w, manifest)
 	})
+}
+
+// The manifest includes its own byte length. Only the digit count of that
+// length can change the encoding size, so this converges in a few iterations.
+func writeManifest(w io.Writer, manifest activity.Manifest) error {
+	manifest.Files["manifest.json"] = activity.OutputFile{Records: 1}
+	for {
+		data, err := json.MarshalIndent(manifest, "", "  ")
+		if err != nil {
+			return err
+		}
+		size := int64(len(data)) + 1
+		if manifest.Files["manifest.json"].Bytes == size {
+			_, err := w.Write(append(data, '\n'))
+			return err
+		}
+		manifest.Files["manifest.json"] = activity.OutputFile{Records: 1, Bytes: size}
+	}
 }
 
 var outputTypes = map[string][]string{
@@ -182,6 +214,7 @@ func (s *Store) assembleActivities() ([]activity.Activity, error) {
 	type mergedEntry struct {
 		activity activity.Activity
 		payload  string
+		priority int
 		sources  []string
 	}
 	merged := make(map[string]mergedEntry)
@@ -202,7 +235,9 @@ func (s *Store) assembleActivities() ([]activity.Activity, error) {
 				return err
 			}
 			// Choose a stable payload even when two sources disagree.
-			if existing.payload == "" || string(payload) < existing.payload {
+			priority := commitPriority(entry)
+			if existing.payload == "" || priority > existing.priority || (priority == existing.priority && string(payload) < existing.payload) {
+				existing.priority = priority
 				existing.activity = entry
 				existing.payload = string(payload)
 			}
@@ -223,6 +258,9 @@ func (s *Store) assembleActivities() ([]activity.Activity, error) {
 		}
 		return cmp.Compare(a.ID, b.ID)
 	})
+	if err := annotateCommitLinks(entries); err != nil {
+		return nil, err
+	}
 	return entries, nil
 }
 
@@ -244,7 +282,9 @@ func runDir(out, host string, params activity.Params) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	sum := sha256.Sum256(data)
+	// Version the collection state independently of the public schema.
+	const collectionVersion = "commit-linkage-v2"
+	sum := sha256.Sum256(append([]byte(collectionVersion+"\x00"), data...))
 	const timestamp = "20060102T150405Z"
 	window := fmt.Sprintf("%s_%s_%x", params.From.Format(timestamp), params.To.Format(timestamp), sum[:12])
 	return filepath.Join(out, host, params.User, window), nil
