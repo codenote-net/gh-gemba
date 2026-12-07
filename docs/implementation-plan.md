@@ -159,13 +159,14 @@ Document these limitations in the manifest.
 <out>/github.com/<user>/<from>_<to>_<params-hash>/
   manifest.json
   activities.jsonl
+  index.jsonl
   SCHEMA.md
   raw/<task-id>/page-0001.json    # When --raw is specified
   state/tasks.jsonl               # Checkpoints
   state/spool/<task-id>.jsonl     # Normalized intermediate data for each task
 ```
 
-`params-hash` is a short hash of the user, period, scope, and activity types. The displayed UTC bounds use second precision, for example `20261031T150000Z_20261130T150000Z_<hash>`. The hash preserves the exact input times, so subsecond intervals still use distinct checkpoints.
+`params-hash` is a short hash of the user, period, scope, and activity types. The displayed UTC bounds use second precision, for example `20261031T150000Z_20261130T150000Z_<hash>`. The hash preserves the exact input times and includes an internal collection version. A change to the spooled data can start a new run directory while the published schema version stays the same.
 
 ### 5.2 activities.jsonl
 
@@ -195,7 +196,7 @@ Write one activity per line. Sort by `occurred_at`, then `id`.
 | `pr_review` | state, body, submitted_at |
 | `pr_review_comment` | body, path, line, review_id |
 | `issue_comment` | body (use `subject.kind` to distinguish PRs from issues) |
-| `commit` | sha, message, authored_at, committed_at, additions, deletions, pr_number (when retrieved through a PR) |
+| `commit` | sha, message, authored_at, committed_at, additions, deletions, pr_number (when retrieved through a PR), on_default_branch, merge_pr_number, merge_pr_commits_in_output when applicable |
 | `discussion_opened` / `discussion_comment` | title, body, category |
 | `audit` | action and other raw audit log fields |
 
@@ -215,6 +216,12 @@ IDs use `type + ":" + node ID`. Commits use `"commit:" + repo + "@" + sha`, and 
   "skipped": [{"source": "audit.enterprise", "reason": "403 forbidden",
                "hint": "Requires enterprise owner role and the read:audit_log scope"}],
   "caveats": ["Commit discovery can miss commits reachable only from non-default branches"],
+  "files": {
+    "activities.jsonl": {"records": 160, "bytes": 184000},
+    "index.jsonl": {"records": 160, "bytes": 46000},
+    "SCHEMA.md": {"records": 0, "bytes": 3200},
+    "manifest.json": {"records": 1, "bytes": 1100}
+  },
   "rate_limit": {"rest_remaining": 4321, "search_remaining": 29, "graphql_remaining": 4010, "waited_seconds": 95}
 }
 ```
@@ -223,7 +230,13 @@ Keep per-run values, such as execution timestamps, exclusively in the manifest s
 
 ### 5.4 SCHEMA.md
 
-This is the first file the agent should read. Document field meanings, the list of `type` values, how to interpret `skipped` and `caveats`, and jq examples. Embed the file in the binary and write it out on every collection run.
+Embed the schema in the binary and write it out on every collection run. Explain how to check the manifest, scan the index, then use `jq` to retrieve individual full records by ID. Include field definitions, coverage caveats, and a commit-count example.
+
+### 5.5 index.jsonl
+
+Write a compact record for every activity in final output order using the data already collected. Include common identifiers, the subject when present, and the fields listed in the schema for the event type. Store body lengths in Unicode code points, omit changed-file lists, and keep only the first line of a commit message.
+
+Keep `pr_number` for commits from PR commit lists. When the default-branch listing provides a SHA, use the existing GraphQL statistics batch to look up its associated merged PRs. Prefer a unique exact `mergeCommit` match on the same repository and default branch. Earlier rebase SHAs can use an unambiguous GitHub association. Leave the merge link unset for incomplete or ambiguous results. During assembly, use the entire deduplicated output to indicate whether a linked PR's own commits are present.
 
 ## 6. Reliability design
 
@@ -258,7 +271,7 @@ Mark tasks that exhaust their retries as `failed`, continue with the rest, and f
 - **Atomic writes**. Write all files to temporary files and then rename them. Mark a task as `done` only after renaming its spool file.
 - **Resumption**. Skip tasks marked `done` when rerunning. Restart tasks that failed partway through pagination from the beginning. Tasks are small, so little work is lost.
 - **Merge duplicates**. If the same ID comes from multiple sources, merge it into one record and retain both sources in `sources`.
-- **Guarantee**. If upstream data is unchanged, reruns produce byte-identical `activities.jsonl` output. If upstream data has been edited, recollecting with `--force` will reflect the changes.
+- **Guarantee**. If upstream data is unchanged, reruns produce byte-identical `activities.jsonl` and `index.jsonl` output. If upstream data has been edited, recollecting with `--force` will reflect the changes.
 
 ## 7. Repository layout
 
@@ -322,6 +335,12 @@ Future features should only need a new `cmd/<name>.go` and `internal/<name>/`, w
 - Discover organization commit repositories from contributions, search, and authored PRs. Split contributions into windows of at most 365 days and split capped searches further where possible. Commit search and output use committer time to align with verified REST filtering. Fetch PR commit metadata through GraphQL and merge duplicate SHAs per repository.
 - Include richer opening metadata, paginate changed-file metadata, and flag incomplete file lists. Record commit coverage caveats and REST search quota in the manifest. Use second-precision run directory names while preserving exact timestamps in the hash. Existing directories need no migration.
 - **Completion criteria**. Collect all core event types with repository and organization scopes, retain deterministic output when upstream data is unchanged, and resume interrupted tasks.
+
+### Analysis-friendly output
+
+- Publish a body-free index in activity order and record file counts and byte sizes in the manifest.
+- Enrich default-branch commits with clear merged-PR associations in the existing statistics requests. Derive PR overlap from the assembled output and describe a default-branch-first count in the schema.
+- Version collection checkpoints separately from the output schema so earlier spools stay isolated.
 
 ### M3: Enterprise and audit logs
 
