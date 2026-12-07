@@ -62,17 +62,24 @@ const (
 
 // Manifest describes the run, its results, and known coverage gaps.
 type Manifest struct {
-	SchemaVersion int             `json:"schema_version"`
-	ToolVersion   string          `json:"tool_version"`
-	Params        Params          `json:"params"`
-	StartedAt     time.Time       `json:"started_at"`
-	FinishedAt    time.Time       `json:"finished_at"`
-	Status        string          `json:"status"`
-	Counts        map[string]int  `json:"counts"`
-	Tasks         []Task          `json:"tasks"`
-	Skipped       []SkippedSource `json:"skipped"`
-	Caveats       []string        `json:"caveats"`
-	RateLimit     RateLimit       `json:"rate_limit"`
+	SchemaVersion int                   `json:"schema_version"`
+	ToolVersion   string                `json:"tool_version"`
+	Params        Params                `json:"params"`
+	StartedAt     time.Time             `json:"started_at"`
+	FinishedAt    time.Time             `json:"finished_at"`
+	Status        string                `json:"status"`
+	Counts        map[string]int        `json:"counts"`
+	Tasks         []Task                `json:"tasks"`
+	Skipped       []SkippedSource       `json:"skipped"`
+	Caveats       []string              `json:"caveats"`
+	RateLimit     RateLimit             `json:"rate_limit"`
+	Files         map[string]OutputFile `json:"files"`
+}
+
+// OutputFile describes a published file. Text documentation has zero records.
+type OutputFile struct {
+	Records int   `json:"records"`
+	Bytes   int64 `json:"bytes"`
 }
 
 // SkippedSource describes an unavailable data source and optional remediation.

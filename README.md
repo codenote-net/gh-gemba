@@ -23,7 +23,9 @@ gh gemba activity collect \
 
 The start is inclusive and the end is exclusive. Date-only values use UTC midnight. Use `--types` with a comma-separated selection of `pr,issue,review,comment,commit`. All five are enabled by default. Add `--dry-run` to print the planned tasks and minimum request estimates without opening the API client or creating output.
 
-A collection prints the output directory containing `activities.jsonl`, `manifest.json`, and `SCHEMA.md`. Progress goes to stderr. Rerun with the same arguments to resume incomplete tasks, or add `--force` to collect again. Check the manifest for skipped tasks and coverage caveats.
+A collection prints the output directory. Start with the counts, coverage caveats, and file sizes in `manifest.json`, then browse `index.jsonl` for activity IDs and metadata. Use `jq` to retrieve selected records and bodies from `activities.jsonl`. The embedded [output schema](cmd/SCHEMA.md) explains the fields and shows how to count commits with merge linkage.
+
+Progress goes to stderr. Rerun with the same arguments to resume incomplete tasks, or add `--force` to collect again.
 
 Enterprise scopes, discussions, audit logs, raw responses, body truncation, and strict mode are planned for later milestones. The command reports an error when it receives an unsupported flag or type. See the [implementation plan](docs/implementation-plan.md).
 
