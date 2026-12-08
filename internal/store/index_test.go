@@ -25,6 +25,9 @@ func TestIndexGoldenAndOutputStatistics(t *testing.T) {
 		{ID: "commit:acme/api@x", Type: "commit", Sources: []string{"graphql.pull_request.commits"}, Data: json.RawMessage(`{"sha":"x","message":"Branch work\r\nomitted","additions":1,"deletions":2,"pr_number":8}`)},
 		{ID: "commit:acme/api@y", Type: "commit", Sources: []string{"rest.repository.commits"}, Data: json.RawMessage(`{"sha":"y","message":"Landing\nomitted","additions":1,"deletions":2,"merge_pr_number":8}`)},
 		{ID: "commit:acme/api@z", Type: "commit", Sources: []string{"rest.repository.commits"}, Data: json.RawMessage(`{"sha":"z","message":"Other landing","additions":0,"deletions":0,"merge_pr_number":9}`)},
+		{ID: "audit:event", Type: "audit", Data: json.RawMessage(`{"action":"issues.open","extra":"omitted"}`)},
+		{ID: "discussion_opened:f", Type: "discussion_opened", Data: json.RawMessage(`{"title":"Example","body":"omit","category":"Ideas","has_answer":true,"comments_count":3}`)},
+		{ID: "discussion_comment:g", Type: "discussion_comment", Data: json.RawMessage(`{"body":"omit","is_reply":true,"is_answer":false}`)},
 	}
 	for i := range entries {
 		entries[i].OccurredAt, entries[i].Repo, entries[i].URL = at, "acme/api", "https://github.com/acme/api"
@@ -82,7 +85,7 @@ func TestOpenDoesNotResumeLegacyCollectionHash(t *testing.T) {
 	params.Types = sortedSet(params.Types)
 	data, err := json.Marshal(params)
 	must(t, err)
-	oldHash := sha256.Sum256(data)
+	oldHash := sha256.Sum256(append([]byte("commit-linkage-v2\x00"), data...))
 	const stamp = "20060102T150405Z"
 	window := fmt.Sprintf("%s_%s_%x", params.From.Format(stamp), params.To.Format(stamp), oldHash[:12])
 	old := &Store{dir: filepath.Join(out, "github.com", params.User, window), tasks: make(map[string]activity.Task)}

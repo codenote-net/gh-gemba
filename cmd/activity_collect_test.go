@@ -19,16 +19,16 @@ func TestActivityCollectValidation(t *testing.T) {
 		{append([]string{"--user", "octocat"}, base[4:]...), `required flag(s) "from" not set`},
 		{append(append([]string{}, base[:4]...), base[6:]...), `required flag(s) "to" not set`},
 		{base[:6], "at least one --repo or --org"},
-		{[]string{"--enterprise=acme-inc"}, "--enterprise is not supported yet"},
+		{[]string{"--enterprise="}, "--enterprise requires"},
 		{append(append([]string{}, base...), "--user="), "--user requires a GitHub login"},
 		{append(append([]string{}, base...), "--repo=acme"), "owner/repo"},
-		{append(append([]string{}, base...), "--types=pr,audit"), `activity type "audit" is not supported yet`},
+		{append(append([]string{}, base...), "--types=pr,unknown"), `activity type "unknown" is not supported yet`},
 		{append(append([]string{}, base...), "--types="), "--types requires"},
 		{append(append([]string{}, base...), "--from=2017-02-30"), "--from must be a date"},
 		{append(append([]string{}, base...), "--to=2017-10-02T00:00:00"), "--to must be a date"},
 		{append(append([]string{}, base...), "--from=2017-10-01T09:00:00+09:00", "--to=2017-10-01"), "--from must be earlier than --to"},
 	}
-	for _, name := range []string{"enterprise=acme-inc", "raw", "strict", "body-max-bytes=0"} {
+	for _, name := range []string{"raw", "strict", "body-max-bytes=0"} {
 		flag, _, _ := strings.Cut(name, "=")
 		tests = append(tests, struct {
 			args []string

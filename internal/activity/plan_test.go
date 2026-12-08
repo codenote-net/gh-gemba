@@ -44,10 +44,10 @@ func TestPlanRejectsUnsupportedInputs(t *testing.T) {
 		want   string
 	}{
 		{func(p *Params) { p.Orgs = []string{"acme team"} }, "--org requires"},
-		{func(p *Params) { p.Enterprise = "acme-inc" }, "not supported yet"},
-		{func(p *Params) { p.Types = []string{"pr", "audit"} }, "audit"},
+		{func(p *Params) { p.Enterprise = "acme inc" }, "--enterprise requires"},
+		{func(p *Params) { p.Types = []string{"pr", "unknown"} }, "unknown"},
 		{func(p *Params) { p.Types = []string{} }, "--types requires"},
-		{func(p *Params) { p.Repos = nil }, "--repo or --org is required"},
+		{func(p *Params) { p.Repos = nil }, "--repo or --org or --enterprise is required"},
 		{func(p *Params) { p.Repos = []string{"acme/api is:private"} }, "owner/repo"},
 		{func(p *Params) { p.User = "octocat repo:acme/api" }, "GitHub login"},
 	}

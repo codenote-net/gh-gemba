@@ -32,10 +32,12 @@ func testAPIFactory(t *testing.T, handle func(http.ResponseWriter, *http.Request
 		var request struct {
 			Variables struct{ Query string }
 		}
-		if err := json.NewDecoder(r.Body).Decode(&request); err != nil {
-			t.Error(err)
-			w.WriteHeader(http.StatusBadRequest)
-			return
+		if r.Method == http.MethodPost {
+			if err := json.NewDecoder(r.Body).Decode(&request); err != nil {
+				t.Error(err)
+				w.WriteHeader(http.StatusBadRequest)
+				return
+			}
 		}
 		handle(w, r, request.Variables.Query)
 	}))
@@ -48,6 +50,7 @@ func testAPIFactory(t *testing.T, handle func(http.ResponseWriter, *http.Request
 		config := ghclient.DefaultConfig()
 		config.WaitLog = stderr
 		config.MaxRetries = 0
+		config.AuditInterval = 0
 		config.Transport = collectionTransport(func(req *http.Request) (*http.Response, error) {
 			req = req.Clone(req.Context())
 			req.URL.Scheme, req.URL.Host = endpoint.Scheme, endpoint.Host

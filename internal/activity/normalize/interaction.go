@@ -66,8 +66,11 @@ func interaction(parent SearchNode, kind, id, url, actor string, at time.Time, s
 	repo := parent.Repository.NameWithOwner
 	org, _, _ := strings.Cut(repo, "/")
 	subjectKind := "issue"
-	if parent.Typename == "PullRequest" {
+	switch parent.Typename {
+	case "PullRequest":
 		subjectKind = "pull_request"
+	case "Discussion":
+		subjectKind = "discussion"
 	}
 	return activity.Activity{
 		SchemaVersion: 1, ID: kind + ":" + id, Type: kind, OccurredAt: at.UTC(), Actor: actor, Host: "github.com",

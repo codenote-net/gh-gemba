@@ -1,0 +1,1 @@
+{"schema_version":1,"id":"audit:E1","type":"audit","occurred_at":"2026-10-01T00:00:00.123Z","actor":"octocat","host":"github.com","org":"acme","repo":"acme/api","url":"","data":{"@timestamp":1790812800123,"_document_id":"E1","action":"issues.open","actor":"octocat","nested":{"item":9007199254740993},"org":"acme","repo":"acme/api"},"sources":["rest.org.audit_log"]}

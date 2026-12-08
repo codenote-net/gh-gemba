@@ -18,21 +18,23 @@ var (
 // ContributionWindow stays within GitHub's one-year contributions limit.
 const ContributionWindow = 365 * 24 * time.Hour
 
-// SearchTask collects authored items of one type from a repository and interval.
+// SearchTask collects one activity type within a scope and interval.
 type SearchTask struct {
-	ID   string
-	Type string
-	Repo string
-	Org  string
-	User string
-	From time.Time
-	To   time.Time
+	ID         string
+	Type       string
+	Repo       string
+	Org        string
+	Enterprise string
+	User       string
+	From       time.Time
+	To         time.Time
 }
 
 // Plan builds stable tasks and canonicalizes the collection parameters.
 func Plan(params Params) (Params, []SearchTask, error) {
-	if params.Enterprise != "" {
-		return Params{}, nil, errors.New("enterprise scope is not supported yet")
+	params.Enterprise = strings.ToLower(strings.TrimSpace(params.Enterprise))
+	if params.Enterprise != "" && !loginPattern.MatchString(params.Enterprise) {
+		return Params{}, nil, errors.New("--enterprise requires an enterprise slug")
 	}
 	params.User = strings.ToLower(strings.TrimSpace(params.User))
 	if !loginPattern.MatchString(params.User) {
@@ -42,8 +44,8 @@ func Plan(params Params) (Params, []SearchTask, error) {
 		return Params{}, nil, errors.New("--from must be earlier than --to")
 	}
 	params.From, params.To = params.From.UTC(), params.To.UTC()
-	if len(params.Repos) == 0 && len(params.Orgs) == 0 {
-		return Params{}, nil, errors.New("at least one --repo or --org is required")
+	if len(params.Repos) == 0 && len(params.Orgs) == 0 && params.Enterprise == "" {
+		return Params{}, nil, errors.New("at least one --repo or --org or --enterprise is required")
 	}
 	repos := make([]string, 0, len(params.Repos))
 	for _, name := range params.Repos {
@@ -67,45 +69,72 @@ func Plan(params Params) (Params, []SearchTask, error) {
 	slices.Sort(orgs)
 	params.Orgs = slices.Compact(orgs)
 	if params.Types == nil {
-		params.Types = []string{"pr", "issue", "review", "comment", "commit"}
+		params.Types = SupportedTypes()
 	} else if len(params.Types) == 0 {
 		return Params{}, nil, errors.New("--types requires at least one activity type")
 	}
 	params.Types = slices.Clone(params.Types)
 	for _, kind := range params.Types {
-		if !slices.Contains([]string{"pr", "issue", "review", "comment", "commit"}, kind) {
-			return Params{}, nil, fmt.Errorf("activity type %q is not supported yet; supported types are pr, issue, review, comment, and commit", kind)
+		if !slices.Contains(supportedTypes, kind) {
+			return Params{}, nil, fmt.Errorf("activity type %q is not supported yet; supported types are %s", kind, strings.Join(supportedTypes, ", "))
 		}
 	}
 	slices.Sort(params.Types)
 	params.Types = slices.Compact(params.Types)
 
-	tasks := make([]SearchTask, 0, len(params.Types)*(len(params.Repos)+len(params.Orgs)))
+	return params, Tasks(params, nil), nil
+}
+
+var supportedTypes = []string{"pr", "issue", "review", "comment", "commit", "discussion", "audit"}
+
+// SupportedTypes returns the activity types enabled by default.
+func SupportedTypes() []string { return slices.Clone(supportedTypes) }
+
+// Tasks plans the original scopes and any expanded organizations.
+func Tasks(params Params, expanded []string) []SearchTask {
+	orgs := append(slices.Clone(params.Orgs), expanded...)
+	slices.Sort(orgs)
+	orgs = slices.Compact(orgs)
+	tasks := make([]SearchTask, 0, len(params.Types)*(len(params.Repos)+len(orgs)))
 	window := params.From.Format(time.RFC3339Nano) + ".." + params.To.Format(time.RFC3339Nano)
-	add := func(kind, repo, org string) {
-		task := SearchTask{Type: kind, Repo: repo, Org: org, User: params.User, From: params.From, To: params.To}
+	add := func(kind, repo, org, enterprise string) {
+		task := SearchTask{Type: kind, Repo: repo, Org: org, Enterprise: enterprise, User: params.User, From: params.From, To: params.To}
 		key := strings.Join([]string{kind, params.User, task.Scope(), window}, "\x00")
 		hash := sha256.Sum256([]byte(key))
 		task.ID = fmt.Sprintf("%s:%s:%x", kind, task.Scope(), hash[:12])
 		tasks = append(tasks, task)
 	}
 	// Finish opening searches before discovering commit repositories.
-	for _, kind := range []string{"issue", "pr", "review", "comment", "commit"} {
+	for _, kind := range []string{"issue", "pr", "review", "comment", "commit", "discussion", "audit"} {
 		if !slices.Contains(params.Types, kind) {
 			continue
 		}
-		for _, repo := range params.Repos {
-			add(kind, repo, "")
+		if kind == "audit" {
+			if params.Enterprise != "" {
+				add(kind, "", "", params.Enterprise)
+			}
+			for _, org := range params.Orgs {
+				if !slices.Contains(expanded, org) {
+					add(kind, "", org, "")
+				}
+			}
+			continue
 		}
-		for _, org := range params.Orgs {
-			add(kind, "", org)
+		for _, repo := range params.Repos {
+			add(kind, repo, "", "")
+		}
+		for _, org := range orgs {
+			add(kind, "", org, "")
 		}
 	}
-	return params, tasks, nil
+	return tasks
 }
 
 // Scope returns the GitHub search scope for this task.
 func (t SearchTask) Scope() string {
+	if t.Enterprise != "" {
+		return "enterprise:" + t.Enterprise
+	}
 	if t.Org != "" {
 		return "org:" + t.Org
 	}
@@ -130,7 +159,7 @@ func (t SearchTask) MinimumRequests() int {
 			minimum++
 		}
 		return minimum
-	case t.Type == "commit" || t.Type == "comment":
+	case t.Type == "commit" || t.Type == "comment" || t.Type == "discussion":
 		return 2
 	default:
 		return 1
