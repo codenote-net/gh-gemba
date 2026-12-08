@@ -186,3 +186,15 @@ func TestEnterpriseDryRunDoesNotOpenAPI(t *testing.T) {
 		t.Fatalf("dry-run output directory is not empty: %v", err)
 	}
 }
+
+func TestRepositoryOnlyAuditReportsScopeCaveat(t *testing.T) {
+	run := runCollection(t, t.Context(), t.TempDir(), func(io.Writer) (*ghclient.Client, error) {
+		t.Fatal("repository-only audit opened an API client")
+		return nil, nil
+	}, "--types=audit")
+	if run.err != nil || run.manifest.Counts["audit"] != 0 || len(run.manifest.Tasks) != 0 ||
+		run.manifest.ExpandedOrganizations == nil || run.manifest.AuditActionCounts == nil ||
+		!strings.Contains(strings.Join(run.manifest.Caveats, " "), "Repository scopes do not provide audit logs") {
+		t.Fatalf("repository-only audit manifest: %+v, error: %v", run.manifest, run.err)
+	}
+}

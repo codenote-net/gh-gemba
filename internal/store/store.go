@@ -177,6 +177,10 @@ func (s *Store) WriteOutputs(manifest activity.Manifest, schema string) error {
 		return err
 	}
 	manifest.Counts = make(map[string]int)
+	manifest.AuditActionCounts = make(map[string]int)
+	if manifest.ExpandedOrganizations == nil {
+		manifest.ExpandedOrganizations = []string{}
+	}
 	for _, kind := range manifest.Params.Types {
 		for _, eventType := range outputTypes[kind] {
 			manifest.Counts[eventType] = 0
@@ -188,9 +192,6 @@ func (s *Store) WriteOutputs(manifest activity.Manifest, schema string) error {
 			var data struct{ Action string }
 			if err := json.Unmarshal(entry.Data, &data); err != nil {
 				return fmt.Errorf("decode audit action: %w", err)
-			}
-			if manifest.AuditActionCounts == nil {
-				manifest.AuditActionCounts = make(map[string]int)
 			}
 			manifest.AuditActionCounts[data.Action]++
 		}

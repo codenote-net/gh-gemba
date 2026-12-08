@@ -70,8 +70,8 @@ type Manifest struct {
 	StartedAt             time.Time             `json:"started_at"`
 	FinishedAt            time.Time             `json:"finished_at"`
 	Status                string                `json:"status"`
-	ExpandedOrganizations []string              `json:"expanded_organizations,omitempty"`
-	AuditActionCounts     map[string]int        `json:"audit_action_counts,omitempty"`
+	ExpandedOrganizations []string              `json:"expanded_organizations"`
+	AuditActionCounts     map[string]int        `json:"audit_action_counts"`
 	Counts                map[string]int        `json:"counts"`
 	Tasks                 []Task                `json:"tasks"`
 	Skipped               []SkippedSource       `json:"skipped"`
