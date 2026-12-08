@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"net/url"
 	"slices"
@@ -75,13 +76,17 @@ type Stats struct {
 	CoreRemaining    *int
 	SearchRemaining  *int
 	GraphQLRemaining *int
+	AuditRemaining   *int
+	RequestsByBucket map[string]int
+	PartialSSO       int
 }
 
 // Stats returns a snapshot after any in-flight operation completes.
 func (c *Client) Stats() Stats {
 	c.inFlight <- struct{}{}
 	defer func() { <-c.inFlight }()
-	s := Stats{Requests: c.transport.requests, Waited: c.transport.waited}
+	s := Stats{Requests: c.transport.requests, Waited: c.transport.waited,
+		RequestsByBucket: maps.Clone(c.transport.requestsByBucket), PartialSSO: c.transport.partialSSO}
 	if q := c.transport.quota(core); !q.reset.IsZero() {
 		value := q.remaining
 		s.CoreRemaining = &value
@@ -93,6 +98,10 @@ func (c *Client) Stats() Stats {
 	if q := c.transport.quota(graphql); !q.reset.IsZero() {
 		value := q.remaining
 		s.GraphQLRemaining = &value
+	}
+	if q := c.transport.quota(audit); !q.reset.IsZero() {
+		value := q.remaining
+		s.AuditRemaining = &value
 	}
 	return s
 }
@@ -133,8 +142,9 @@ func newClient(config Config, base *url.URL, opts api.ClientOptions) (*Client, e
 
 // SkipError identifies an unavailable resource that the caller can skip.
 type SkipError struct {
-	StatusCode  int
-	RequiresSSO bool
+	StatusCode       int
+	RequiresSSO      bool
+	AuthorizationURL string
 }
 
 func (e *SkipError) Error() string {
