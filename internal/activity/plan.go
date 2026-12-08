@@ -20,14 +20,15 @@ const ContributionWindow = 365 * 24 * time.Hour
 
 // SearchTask collects one activity type within a scope and interval.
 type SearchTask struct {
-	ID         string
-	Type       string
-	Repo       string
-	Org        string
-	Enterprise string
-	User       string
-	From       time.Time
-	To         time.Time
+	ID                    string
+	Type                  string
+	Repo                  string
+	Org                   string
+	Enterprise            string
+	User                  string
+	From                  time.Time
+	To                    time.Time
+	AuditIncludeWorkflows bool
 }
 
 // Plan builds stable tasks and canonicalizes the collection parameters.
@@ -99,6 +100,7 @@ func Tasks(params Params, expanded []string) []SearchTask {
 	window := params.From.Format(time.RFC3339Nano) + ".." + params.To.Format(time.RFC3339Nano)
 	add := func(kind, repo, org, enterprise string) {
 		task := SearchTask{Type: kind, Repo: repo, Org: org, Enterprise: enterprise, User: params.User, From: params.From, To: params.To}
+		task.AuditIncludeWorkflows = kind == "audit" && params.AuditIncludeWorkflows
 		key := strings.Join([]string{kind, params.User, task.Scope(), window}, "\x00")
 		hash := sha256.Sum256([]byte(key))
 		task.ID = fmt.Sprintf("%s:%s:%x", kind, task.Scope(), hash[:12])

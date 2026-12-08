@@ -5,7 +5,7 @@ import (
 	"time"
 )
 
-// Activity is one normalized event in activities.jsonl.
+// Activity is one normalized event in activities.jsonl or audit.jsonl.
 type Activity struct {
 	SchemaVersion int             `json:"schema_version"`
 	ID            string          `json:"id"`
@@ -32,13 +32,14 @@ type Subject struct {
 
 // Params identifies the collection to resume or repeat.
 type Params struct {
-	User       string    `json:"user"`
-	From       time.Time `json:"from"`
-	To         time.Time `json:"to"`
-	Enterprise string    `json:"enterprise,omitempty"`
-	Orgs       []string  `json:"orgs"`
-	Repos      []string  `json:"repos"`
-	Types      []string  `json:"types"`
+	User                  string    `json:"user"`
+	From                  time.Time `json:"from"`
+	To                    time.Time `json:"to"`
+	Enterprise            string    `json:"enterprise,omitempty"`
+	Orgs                  []string  `json:"orgs"`
+	Repos                 []string  `json:"repos"`
+	Types                 []string  `json:"types"`
+	AuditIncludeWorkflows bool      `json:"audit_include_workflows"`
 }
 
 // Task records checkpoint status and counts for a unit of collection.

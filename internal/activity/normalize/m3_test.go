@@ -12,7 +12,7 @@ import (
 )
 
 func TestAuditAndDiscussionGolden(t *testing.T) {
-	const rawAudit = `{"_document_id":"E1","@timestamp":1790812800123,"action":"issues.open","actor":"octocat","org":"acme","repo":"acme/api","hashed_token":"fictional","token_id":12,"nested":{"item":9007199254740993,"privateKey":"fictional"}}`
+	const rawAudit = `{"_document_id":"E1","@timestamp":1790812800123,"action":"issues.open","actor":"octocat","org":"acme","repo":"acme/api","hashed_token":"fictional","token_id":12,"nested":{"item":9007199254740993,"privateKey":"fictional","external_identity_nameid":"octocat@example.com","external_identity_username":"octocat","nested_array":[{"user_agent":"fixture","request_id":"fixture","actor_location":{"country_code":"XX"},"kept":true}]}}`
 	at := time.Date(2026, 10, 1, 9, 0, 0, 0, time.FixedZone("offset", 9*60*60))
 	discussion := Discussion{
 		ID: "D1", Title: "Example", Body: "Proposal", Number: 4, CreatedAt: at, URL: "https://github.com/acme/api/discussions/4",

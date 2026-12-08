@@ -66,7 +66,7 @@ gh gemba activity collect \
   [--enterprise <slug>] [--org <org> ...] [--repo <owner/repo> ...] \
   [--types pr,issue,review,comment,commit,discussion,audit] \
   [--out <dir>] [--raw] [--force] [--dry-run] [--strict] \
-  [--body-max-bytes <n>] [--verbose]
+  [--body-max-bytes <n>] [--audit-include-workflows] [--verbose]
 ```
 
 | Flag | Default | Description |
@@ -80,7 +80,8 @@ gh gemba activity collect \
 | `--out` | `./gh-gemba-out` | Output root directory |
 | `--raw` | false | Also saves the original API responses |
 | `--force` | false | Discards checkpoints and collects the data again |
-| `--dry-run` | false | Only displays the planned tasks and estimated request counts |
+| `--dry-run` | false | Displays planned tasks, estimated request counts, and expected output files |
+| `--audit-include-workflows` | false | Includes actions in the `workflows.` audit category |
 | `--strict` | false | Returns a nonzero exit code if anything is skipped or fails |
 | `--body-max-bytes` | Unlimited | Maximum size of a body in bytes. Adds `truncated: true` when truncation occurs |
 
@@ -141,9 +142,10 @@ Document these limitations in the manifest.
 - **Missing permissions**. Classify quota and SSO responses before interpreting a 403 or 404 as an access failure. Record the actual evidence and any applicable remediation when skipping a source. A generic denial alone cannot distinguish a missing role from a missing scope.
 - **Scope**. When `--enterprise` is specified, use the enterprise audit log as the source for its organizations. Use an explicitly requested organization's audit endpoint if enterprise expansion does not cover it. Repository scopes have no audit endpoint.
 - **Filtering and pagination**. Send an encoded `phrase` such as `actor:octocat created:2026-12-01T00:00:00Z..2026-12-06T00:00:00Z`, with whole-second UTC bounds rounded outward. Use `include=web` and `per_page=100`. Follow `Link` entries with `rel="next"` and preserve opaque cursors. Convert `@timestamp` from epoch milliseconds and apply the exact half-open interval after retrieval. Use `_document_id` for deduplication.
+- **Workflow filtering**. Append `-action:workflows` to the REST `phrase` by default. Read-only requests to both the enterprise and organization endpoints confirmed that the [category exclusion](https://docs.github.com/en/enterprise-cloud@latest/admin/monitoring-activity-in-your-enterprise/reviewing-audit-logs-for-your-enterprise/searching-the-audit-log-for-your-enterprise#search-based-on-the-action-performed) returns the remaining actions. The collector also drops any `workflows.` records returned despite the filter. With `--audit-include-workflows`, omit the qualifier and keep workflow events. GitHub does not supply a count of filtered events, so the manifest reports it as unavailable.
 - **Retention**. Record any part of the requested interval older than the documented 180-day web-event window. Git events are deferred to M4. Also record the oldest retrieved timestamp when available. A sparse or empty result does not establish the retention boundary. Always send a date filter because the unfiltered API defaults to three months.
 - **Rate limit**. Pace audit requests using the documented limit of 1,750 requests per hour per endpoint and user/IP pair. Honor the observed rate-limit resource and reset headers.
-- **Overlap**. Some audit log events describe the same actions as activities such as PR creation. Keep them as a separate type (`type: "audit"`) without merging them.
+- **Overlap**. Some audit log events describe the same actions as activities such as PR creation. Keep them as a separate type (`type: "audit"`) in `audit.jsonl`. The manifest explains that audit events can survive repository deletion or loss of access even when GitHub search cannot retrieve the corresponding pull requests, issues, and comments.
 
 ### 4.5 Expanding an enterprise to its organizations
 
@@ -160,17 +162,18 @@ Document these limitations in the manifest.
   manifest.json
   activities.jsonl
   index.jsonl
+  audit.jsonl                    # When audit is selected
   SCHEMA.md
   raw/<task-id>/page-0001.json    # When --raw is specified
   state/tasks.jsonl               # Checkpoints
   state/spool/<task-id>.jsonl     # Normalized intermediate data for each task
 ```
 
-`params-hash` is a short hash of the user, period, scope, and activity types. The displayed UTC bounds use second precision, for example `20261031T150000Z_20261130T150000Z_<hash>`. The hash preserves the exact input times and includes an internal collection version. A change to the spooled data can start a new run directory while the published schema version stays the same.
+`params-hash` is a short hash of the user, period, scope, activity types, and workflow inclusion setting. The displayed UTC bounds use second precision, for example `20261031T150000Z_20261130T150000Z_<hash>`. The hash preserves the exact input times and includes an internal collection version. A change to the spooled data can start a new run directory while the published schema version stays the same.
 
 ### 5.2 activities.jsonl
 
-Write one activity per line. Sort by `occurred_at`, then `id`.
+Write one non-audit activity per line. Sort by `occurred_at`, then `id`. Audit events use the same record format and ordering in `audit.jsonl`.
 
 ```json
 {
@@ -199,7 +202,7 @@ Write one activity per line. Sort by `occurred_at`, then `id`.
 | `commit` | sha, message, authored_at, committed_at, additions, deletions, pr_number (when retrieved through a PR), on_default_branch, merge_pr_number, merge_pr_commits_in_output when applicable |
 | `discussion_opened` | title, body, category, has_answer, comments_count |
 | `discussion_comment` | body, is_reply, is_answer; parent discussion in subject |
-| `audit` | action, document ID, timestamp, and event fields with credential-related keys removed |
+| `audit` | action, document ID, timestamp, and event fields with credential and personal information keys removed |
 
 IDs use `type + ":" + node ID`. Commits use `"commit:" + repo + "@" + sha`, and audit events use `_document_id`.
 
@@ -210,9 +213,11 @@ IDs use `type + ":" + node ID`. Commits use `"commit:" + repo + "@" + sha`, and 
   "schema_version": 1,
   "tool_version": "v0.1.0",
   "params": {"user": "octocat", "from": "2026-10-01T00:00:00Z", "to": "2026-12-01T00:00:00Z",
-             "enterprise": "acme-inc", "orgs": ["acme"], "repos": [], "types": ["pr", "..."]},
+             "enterprise": "acme-inc", "orgs": ["acme"], "repos": [], "types": ["pr", "review", "audit"],
+             "audit_include_workflows": false},
   "started_at": "...", "finished_at": "...", "status": "complete",
-  "counts": {"pr_opened": 42, "pr_review": 118},
+  "counts": {"pr_opened": 42, "pr_review": 118, "audit": 0},
+  "audit_action_counts": {},
   "tasks": [{"id": "search.pr.author:acme:2026-10-01..2026-12-01", "status": "done", "requests": 3, "items": 42}],
   "skipped": [{"source": "audit.enterprise", "reason": "403 forbidden",
                "hint": "Requires enterprise owner role and the read:audit_log scope"}],
@@ -220,6 +225,7 @@ IDs use `type + ":" + node ID`. Commits use `"commit:" + repo + "@" + sha`, and 
   "files": {
     "activities.jsonl": {"records": 160, "bytes": 184000},
     "index.jsonl": {"records": 160, "bytes": 46000},
+    "audit.jsonl": {"records": 0, "bytes": 0},
     "SCHEMA.md": {"records": 0, "bytes": 3200},
     "manifest.json": {"records": 1, "bytes": 1100}
   },
@@ -227,7 +233,7 @@ IDs use `type + ":" + node ID`. Commits use `"commit:" + repo + "@" + sha`, and 
 }
 ```
 
-Keep per-run values, such as execution timestamps, exclusively in the manifest so they do not appear in `activities.jsonl`. Record discovered `expanded_organizations`, `audit_action_counts`, and source-specific skip remedies. The rate limit summary includes audit quota and requests by bucket.
+Keep execution timestamps and quota observations in the manifest. A rerun that reuses only completed checkpoints preserves its published acquisition metadata. Record discovered `expanded_organizations`, `audit_action_counts`, and source-specific skip remedies. The rate limit summary includes audit quota and requests by bucket.
 
 ### 5.4 SCHEMA.md
 
@@ -235,9 +241,18 @@ Embed the schema in the binary and write it out on every collection run. Explain
 
 ### 5.5 index.jsonl
 
-Write a compact record for every activity in final output order using the data already collected. Include common identifiers, the subject when present, and the fields listed in the schema for the event type. Store body lengths in Unicode code points, omit changed-file lists, and keep only the first line of a commit message. Index audit records by action without copying the action-specific payload.
+Write a compact record for every non-audit activity in final output order using the data already collected. Include common identifiers, the subject when present, and the fields listed in the schema for the event type. Store body lengths in Unicode code points, omit changed-file lists, and keep only the first line of a commit message.
 
 Keep `pr_number` for commits from PR commit lists. When the default-branch listing provides a SHA, use the existing GraphQL statistics batch to look up its associated merged PRs. Prefer a unique exact `mergeCommit` match on the same repository and default branch. Earlier rebase SHAs can use an unambiguous GitHub association. Leave the merge link unset for incomplete or ambiguous results. During assembly, use the entire deduplicated output to indicate whether a linked PR's own commits are present.
+
+### 5.6 audit.jsonl
+
+Publish audit events in this separate file, with their existing record format,
+IDs, and sorting. Publish an empty file if audit was selected and no events
+were collected. Omit the file if audit was outside the selected types.
+The manifest includes audit records in its counts, action counts, and file statistics.
+Remove credential-related keys and the personal information fields listed in
+the schema before storing events in the spool.
 
 ## 6. Reliability design
 
@@ -350,6 +365,12 @@ Future features should only need a new `cmd/<name>.go` and `internal/<name>/`, w
 - Detect SSO authorization errors and partial results from the documented response header. Record unavailable sources and remedies while allowing other tasks to complete. Exercise missing permission and SSO responses with local HTTP fixtures.
 - Collect authored discussions with `author:` and discover discussion comments with `commenter:` and an open-ended `updated:` range. Paginate comments and their replies, and filter by the exact actor and interval. Discussions disabled or absent in a scope yield an empty result.
 - Version collection checkpoints so older runs retain their original state and resume semantics. Keep the published schema at version 1.
+
+### Audit output refinement
+
+- Publish audit events separately from the activity and index files and update the dry-run file list.
+- Exclude the workflow category in GitHub's audit-log query by default. Add a flag to include it and record the setting and coverage caveats in the manifest.
+- Strip SSO identity, user-agent, request ID, and actor location fields recursively. Increment the internal collection version and keep the public schema at version 1.
 
 ### M4: Finishing touches
 

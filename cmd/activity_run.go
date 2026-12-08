@@ -143,7 +143,12 @@ func runCollectionTasks(cmd *cobra.Command, version, out string, params activity
 		manifest.Skipped = append(manifest.Skipped, *expansionSkip)
 	}
 	if slices.Contains(params.Types, "audit") {
-		manifest.Caveats = append(manifest.Caveats, "Git events are outside the audit collection scope.")
+		manifest.Caveats = append(manifest.Caveats,
+			"Git events are outside the audit collection scope.",
+			"Pull requests, issues, and comments in deleted or inaccessible repositories may appear only in audit events because GitHub search cannot retrieve them. Audit counts such as pull_request.create can exceed pr_opened.")
+		if !params.AuditIncludeWorkflows {
+			manifest.Caveats = append(manifest.Caveats, "GitHub filters out workflows.* audit events. The number excluded is unavailable.")
+		}
 		if !slices.ContainsFunc(tasks, func(task activity.SearchTask) bool { return task.Type == "audit" }) {
 			manifest.Caveats = append(manifest.Caveats, "Audit logs require an available enterprise or organization scope. Repository scopes do not provide audit logs.")
 		}
@@ -187,6 +192,13 @@ func runCollectionTasks(cmd *cobra.Command, version, out string, params activity
 		manifest.Status = "failed"
 		if stopped == nil {
 			stopped = incompleteRun{errors.New("one or more collection tasks failed; rerun to resume")}
+		}
+	}
+	if !force && client == nil && manifest.Status == "complete" {
+		// Re-publishing an already completed collection keeps its acquisition metadata.
+		previous, err := checkpoints.ReadManifest()
+		if err == nil && previous.Status == "complete" && slices.Equal(previous.Tasks, manifest.Tasks) {
+			manifest.StartedAt, manifest.FinishedAt, manifest.RateLimit = previous.StartedAt, previous.FinishedAt, previous.RateLimit
 		}
 	}
 	if err := checkpoints.WriteOutputs(manifest, activitySchema); err != nil {

@@ -21,13 +21,13 @@ gh gemba activity collect \
   --from 2026-10-01 --to 2026-11-01
 ```
 
-The start is inclusive and the end is exclusive. Date-only values use UTC midnight. Use `--types` with a comma-separated selection of `pr,issue,review,comment,commit,discussion,audit`. All types are enabled by default. Add `--dry-run` to print the planned tasks and minimum request estimates without opening the API client or creating output.
+The start is inclusive and the end is exclusive. Date-only values use UTC midnight. Use `--types` with a comma-separated selection of `pr,issue,review,comment,commit,discussion,audit`. All types are enabled by default. Add `--dry-run` to print the planned tasks, minimum request estimates, and expected files without opening the API client or creating output.
 
-A collection prints the output directory. Start with the counts, coverage caveats, and file sizes in `manifest.json`, then browse `index.jsonl` for activity IDs and metadata. Use `jq` to retrieve selected records and bodies from `activities.jsonl`. The embedded [output schema](cmd/SCHEMA.md) explains the fields and shows how to count commits with merge linkage.
+A collection prints the output directory. Start with the counts, coverage caveats, and file sizes in `manifest.json`, then browse `index.jsonl` for activity IDs and metadata. Use `jq` to retrieve selected records and bodies from `activities.jsonl`. When audit is selected, its records go in the separate `audit.jsonl` file. The embedded [output schema](cmd/SCHEMA.md) explains the fields and shows how to count commits with merge linkage.
 
 Progress goes to stderr. Rerun with the same arguments to resume incomplete tasks, or add `--force` to collect again.
 
-Audit logs require an enterprise or organization scope and an appropriately authorized owner credential. For GitHub CLI OAuth, the audit log scope is `read:audit_log`, and enterprise expansion uses `read:enterprise`. Check `skipped` and `caveats` in the manifest for access, SSO, and retention issues. Audit event counts are also broken down by action.
+Audit logs require an enterprise or organization scope and an appropriately authorized owner credential. For GitHub CLI OAuth, the audit log scope is `read:audit_log`, and enterprise expansion uses `read:enterprise`. Check `skipped` and `caveats` in the manifest for access, SSO, and retention issues. The manifest breaks audit counts down by action. Workflow events are excluded by default. Use `--audit-include-workflows` to include them.
 
 Raw responses, body truncation, strict mode, and audit Git events are planned for later milestones. See the [implementation plan](docs/implementation-plan.md).
 
