@@ -1,4 +1,3 @@
-{"action":"issues.open","id":"audit:event","occurred_at":"2026-10-01T00:00:00.000000123Z","repo":"acme/api","type":"audit","url":"https://github.com/acme/api"}
 {"additions":1,"deletions":2,"id":"commit:acme/api@x","message_subject":"Branch work","occurred_at":"2026-10-01T00:00:00.000000123Z","pr_number":8,"repo":"acme/api","sha":"x","type":"commit","url":"https://github.com/acme/api"}
 {"additions":1,"deletions":2,"id":"commit:acme/api@y","merge_pr_commits_in_output":true,"merge_pr_number":8,"message_subject":"Landing","occurred_at":"2026-10-01T00:00:00.000000123Z","on_default_branch":true,"repo":"acme/api","sha":"y","type":"commit","url":"https://github.com/acme/api"}
 {"additions":0,"deletions":0,"id":"commit:acme/api@z","merge_pr_commits_in_output":false,"merge_pr_number":9,"message_subject":"Other landing","occurred_at":"2026-10-01T00:00:00.000000123Z","on_default_branch":true,"repo":"acme/api","sha":"z","type":"commit","url":"https://github.com/acme/api"}

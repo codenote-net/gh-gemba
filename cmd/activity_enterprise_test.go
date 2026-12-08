@@ -13,11 +13,12 @@ import (
 	"testing"
 	"time"
 
+	"github.com/codenote-net/gh-gemba/internal/activity"
 	"github.com/codenote-net/gh-gemba/internal/ghclient"
 )
 
 func TestEnterpriseExpansionAndAuditResume(t *testing.T) {
-	var graph, audit, memberIssues, repoIssues atomic.Int32
+	var graph, audit, filteredAudit, memberIssues, repoIssues atomic.Int32
 	from := time.Date(2026, 10, 1, 0, 0, 0, 0, time.UTC)
 	const phrase = "actor:octocat created:2026-10-01T00:00:00Z..2026-10-02T00:00:00Z"
 	factory := testAPIFactory(t, func(w http.ResponseWriter, r *http.Request, query string) {
@@ -56,10 +57,13 @@ func TestEnterpriseExpansionAndAuditResume(t *testing.T) {
 			t.Errorf("unexpected audit endpoint %s", r.URL.Path)
 		}
 		params := r.URL.Query()
-		if params.Get("phrase") != phrase || params.Get("per_page") != "100" || params.Get("include") != "web" {
+		if (params.Get("phrase") != phrase+" -action:workflows" && params.Get("phrase") != phrase) || params.Get("per_page") != "100" || params.Get("include") != "web" {
 			t.Errorf("audit parameters = %v", params)
 		}
 		audit.Add(1)
+		if params.Get("phrase") == phrase+" -action:workflows" {
+			filteredAudit.Add(1)
+		}
 		switch params.Get("after") {
 		case "":
 			w.Header().Set("Link", fmt.Sprintf("<https://api.github.com%s?%s&after=next>; rel=\"next\"", r.URL.Path, r.URL.RawQuery))
@@ -71,8 +75,9 @@ func TestEnterpriseExpansionAndAuditResume(t *testing.T) {
 			_, _ = fmt.Fprintf(w, `[{"_document_id":"start","@timestamp":%d,"created_at":0,"actor":"octocat",`+
 				`"action":"issues.open","org":"acme","repo":"acme/api","hashed_token":"fixture","token_id":1,`+
 				`"request_access_security_header":"fixture","nested":[{"Authorization":"fixture","number":7}]},`+
-				`{"_document_id":"before","@timestamp":%d,"actor":"octocat","action":"issues.open"}]`,
-				from.UnixMilli(), from.Add(-time.Millisecond).UnixMilli())
+				`{"_document_id":"before","@timestamp":%d,"actor":"octocat","action":"issues.open"},`+
+				`{"_document_id":"workflow","@timestamp":%d,"actor":"octocat","action":"workflows.completed_workflow_run"}]`,
+				from.UnixMilli(), from.Add(-time.Millisecond).UnixMilli(), from.UnixMilli())
 		default:
 			t.Errorf("unexpected audit cursor %q", params.Get("after"))
 		}
@@ -80,43 +85,68 @@ func TestEnterpriseExpansionAndAuditResume(t *testing.T) {
 	out := t.TempDir()
 	args := []string{"--types=audit,issue", "--enterprise=acme-inc", "--org=acme", "--org=acme-labs"}
 	first := runCollection(t, t.Context(), out, factory, args...)
-	if first.err != nil || graph.Load() != 2 || audit.Load() != 2 || memberIssues.Load() != 1 || repoIssues.Load() != 1 ||
+	if first.err != nil || graph.Load() != 2 || audit.Load() != 2 || filteredAudit.Load() != 2 || memberIssues.Load() != 1 || repoIssues.Load() != 1 ||
 		first.manifest.Counts["issue_opened"] != 1 ||
 		!slices.Equal(first.manifest.ExpandedOrganizations, []string{"acme"}) ||
 		first.manifest.AuditActionCounts["issues.open"] != 1 || first.manifest.Counts["audit"] != 1 ||
 		!strings.Contains(strings.Join(first.manifest.Caveats, " "), "partial due to missing GitHub SSO") {
 		t.Fatalf("collection error = %v, manifest = %+v", first.err, first.manifest)
 	}
-	for _, forbidden := range []string{"hashed_token", "token_id", "authorization", "security_header", "fixture"} {
-		if strings.Contains(strings.ToLower(string(first.activities)), forbidden) {
-			t.Errorf("credential field %q in output", forbidden)
-		}
-	}
-	if !strings.Contains(string(first.activities), `"id":"audit:start"`) ||
-		!strings.Contains(string(first.activities), `"nested":[{"number":7}]`) {
-		t.Fatalf("unexpected normalized audit event: %s", first.activities)
-	}
-	readIndex := func() []byte {
+	read := func(name string) []byte {
 		t.Helper()
-		data, err := os.ReadFile(filepath.Join(first.dir, "index.jsonl"))
+		data, err := os.ReadFile(filepath.Join(first.dir, name))
 		if err != nil {
 			t.Fatal(err)
 		}
 		return data
 	}
-	firstIndex := readIndex()
+	auditData := read("audit.jsonl")
+	for _, forbidden := range []string{"hashed_token", "token_id", "authorization", "security_header", "fixture", "workflows."} {
+		if strings.Contains(strings.ToLower(string(auditData)), forbidden) {
+			t.Errorf("excluded field or event %q in audit output", forbidden)
+		}
+	}
+	if !strings.Contains(string(auditData), `"id":"audit:start"`) ||
+		!strings.Contains(string(auditData), `"nested":[{"number":7}]`) ||
+		bytes.Contains(first.activities, []byte("audit:")) || bytes.Contains(read("index.jsonl"), []byte("audit:")) {
+		t.Fatal("audit event was incorrectly normalized or routed")
+	}
+	if !strings.Contains(strings.Join(first.manifest.Caveats, " "), "deleted or inaccessible repositories") ||
+		!strings.Contains(strings.Join(first.manifest.Caveats, " "), "number excluded is unavailable") {
+		t.Fatal("missing audit caveats")
+	}
+	files := []string{"manifest.json", "activities.jsonl", "index.jsonl", "audit.jsonl", "SCHEMA.md"}
+	before := make(map[string][]byte)
+	for _, name := range files {
+		before[name] = read(name)
+	}
 	resume := runCollection(t, t.Context(), out, func(io.Writer) (*ghclient.Client, error) {
 		t.Fatal("completed enterprise run made an API call")
 		return nil, nil
 	}, args...)
-	if resume.err != nil || !strings.Contains(strings.Join(resume.manifest.Caveats, " "), "partial due to missing GitHub SSO") ||
-		!bytes.Equal(first.activities, resume.activities) || !bytes.Equal(firstIndex, readIndex()) {
-		t.Fatal("enterprise resume did not preserve output or partial-results caveat")
+	if resume.err != nil {
+		t.Fatal(resume.err)
+	}
+	for _, name := range files {
+		if !bytes.Equal(before[name], read(name)) {
+			t.Errorf("resume changed %s", name)
+		}
 	}
 	forced := runCollection(t, t.Context(), out, factory, append(args, "--force")...)
-	if forced.err != nil || graph.Load() != 4 || audit.Load() != 4 ||
-		!bytes.Equal(first.activities, forced.activities) || !bytes.Equal(firstIndex, readIndex()) {
-		t.Fatal("force did not reproduce enterprise activity and index bytes")
+	if forced.err != nil || graph.Load() != 4 || audit.Load() != 4 {
+		t.Fatal("force did not recollect enterprise activity")
+	}
+	for _, name := range files[1:] {
+		if !bytes.Equal(before[name], read(name)) {
+			t.Errorf("force changed %s", name)
+		}
+	}
+	withWorkflows := runCollection(t, t.Context(), out, factory, append(args, "--audit-include-workflows")...)
+	if withWorkflows.err != nil || graph.Load() != 6 || audit.Load() != 6 || filteredAudit.Load() != 4 ||
+		withWorkflows.dir == first.dir || !withWorkflows.manifest.Params.AuditIncludeWorkflows ||
+		withWorkflows.manifest.Counts["audit"] != 2 || withWorkflows.manifest.AuditActionCounts["workflows.completed_workflow_run"] != 1 ||
+		withWorkflows.manifest.Files["audit.jsonl"].Records != 2 {
+		t.Fatalf("including workflows: error = %v, manifest = %+v", withWorkflows.err, withWorkflows.manifest)
 	}
 }
 
@@ -178,7 +208,8 @@ func TestEnterpriseDryRunDoesNotOpenAPI(t *testing.T) {
 		t.Fatal(err)
 	}
 	if !strings.Contains(stdout.String(), "will be expanded into organizations at run time") ||
-		!strings.Contains(stdout.String(), "audit enterprise:acme-inc") {
+		!strings.Contains(stdout.String(), "audit enterprise:acme-inc") ||
+		!strings.Contains(stdout.String(), "audit.jsonl (workflows.* excluded)") {
 		t.Fatalf("dry-run output = %s", &stdout)
 	}
 	entries, err := os.ReadDir(out)
@@ -192,9 +223,12 @@ func TestRepositoryOnlyAuditReportsScopeCaveat(t *testing.T) {
 		t.Fatal("repository-only audit opened an API client")
 		return nil, nil
 	}, "--types=audit")
-	if run.err != nil || run.manifest.Counts["audit"] != 0 || len(run.manifest.Tasks) != 0 ||
+	if run.err != nil || run.manifest.Files["audit.jsonl"] != (activity.OutputFile{}) || run.manifest.Counts["audit"] != 0 || len(run.manifest.Tasks) != 0 ||
 		run.manifest.ExpandedOrganizations == nil || run.manifest.AuditActionCounts == nil ||
 		!strings.Contains(strings.Join(run.manifest.Caveats, " "), "Repository scopes do not provide audit logs") {
 		t.Fatalf("repository-only audit manifest: %+v, error: %v", run.manifest, run.err)
+	}
+	if data, err := os.ReadFile(filepath.Join(run.dir, "audit.jsonl")); err != nil || len(data) != 0 {
+		t.Fatalf("expected an empty audit file, got %d bytes, error %v", len(data), err)
 	}
 }

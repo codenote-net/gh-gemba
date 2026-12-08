@@ -24,6 +24,9 @@ func (c *Collector) audit(ctx context.Context, task activity.SearchTask) ([]acti
 		to = rounded.Add(time.Second)
 	}
 	phrase := fmt.Sprintf("actor:%s created:%s..%s", task.User, from.Format(time.RFC3339), to.Format(time.RFC3339))
+	if !task.AuditIncludeWorkflows {
+		phrase += " -action:workflows"
+	}
 	query := url.Values{"phrase": {phrase}, "per_page": {"100"}, "include": {"web"}}
 	var events []activity.Activity
 	var oldest time.Time
@@ -33,6 +36,15 @@ func (c *Collector) audit(ctx context.Context, task activity.SearchTask) ([]acti
 			return errors.New("invalid audit log page")
 		}
 		for _, row := range page {
+			if !task.AuditIncludeWorkflows {
+				var action struct{ Action string }
+				if err := json.Unmarshal(row, &action); err != nil {
+					return errors.New("invalid audit event action")
+				}
+				if strings.HasPrefix(action.Action, "workflows.") {
+					continue
+				}
+			}
 			event, err := normalize.Audit(row, source)
 			if err != nil {
 				return err

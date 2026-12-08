@@ -19,7 +19,6 @@ var indexFields = map[string][]string{
 	"pr_review":          {"state"},
 	"pr_review_comment":  {"path"},
 	"issue_comment":      {},
-	"audit":              {"action"},
 	"discussion_opened":  {"category", "has_answer", "comments_count"},
 	"discussion_comment": {"is_reply", "is_answer"},
 	"commit": {"sha", "additions", "deletions", "pr_number", "merge_pr_number",
@@ -48,7 +47,7 @@ func activityIndex(entries []activity.Activity) ([]map[string]any, error) {
 				record[field] = value
 			}
 		}
-		if supported && entry.Type != "audit" {
+		if supported {
 			key := "body"
 			if entry.Type == "commit" {
 				key = "message"

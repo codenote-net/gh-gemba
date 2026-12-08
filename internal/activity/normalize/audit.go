@@ -11,7 +11,7 @@ import (
 	"github.com/codenote-net/gh-gemba/internal/activity"
 )
 
-// Audit normalizes a web audit event and strips credential material recursively.
+// Audit normalizes a web audit event and strips credential and personal information fields recursively.
 func Audit(raw json.RawMessage, source string) (activity.Activity, error) {
 	var event struct {
 		ID        string `json:"_document_id"`
@@ -51,7 +51,7 @@ func scrubAudit(value any) {
 				}
 				return -1
 			}, key)
-			if credentialField(name) {
+			if privateAuditField(name) {
 				delete(value, key)
 			} else {
 				scrubAudit(child)
@@ -64,7 +64,11 @@ func scrubAudit(value any) {
 	}
 }
 
-func credentialField(name string) bool {
+func privateAuditField(name string) bool {
+	switch name {
+	case "externalidentitynameid", "externalidentityusername", "useragent", "requestid", "actorlocation":
+		return true
+	}
 	for _, marker := range []string{"token", "password", "secret", "credential", "authorization", "cookie", "privatekey", "securityheader"} {
 		if strings.Contains(name, marker) {
 			return true

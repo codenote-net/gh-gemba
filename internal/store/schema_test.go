@@ -27,6 +27,12 @@ func TestWriteOutputsCountsUniqueActivities(t *testing.T) {
 	if count, exists := manifest.Counts["pr_review_comment"]; !exists || count != 0 {
 		t.Fatalf("selected type with no results missing from counts: %v", manifest.Counts)
 	}
+	if _, exists := manifest.Files["audit.jsonl"]; exists {
+		t.Fatal("audit file listed when audit was not selected")
+	}
+	if _, err := os.Stat(filepath.Join(s.Dir(), "audit.jsonl")); !os.IsNotExist(err) {
+		t.Fatalf("audit file should be absent, stat error: %v", err)
+	}
 	payload, err := os.ReadFile(filepath.Join(s.Dir(), "SCHEMA.md"))
 	must(t, err)
 	if string(payload) != schema {

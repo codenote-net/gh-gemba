@@ -3,6 +3,7 @@ package cmd
 import (
 	"errors"
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/codenote-net/gh-gemba/internal/activity"
@@ -12,7 +13,7 @@ import (
 func newActivityCollectCommand(version string, newClient apiFactory) *cobra.Command {
 	var user, from, to, out, enterprise string
 	var repos, orgs, types []string
-	var force, verbose, dryRun bool
+	var force, verbose, dryRun, auditIncludeWorkflows bool
 
 	command := &cobra.Command{
 		Use:   "collect",
@@ -44,12 +45,13 @@ func newActivityCollectCommand(version string, newClient apiFactory) *cobra.Comm
 			}
 			params, tasks, err := activity.Plan(activity.Params{
 				User: user, From: start, To: end, Repos: repos, Orgs: orgs, Enterprise: enterprise, Types: types,
+				AuditIncludeWorkflows: auditIncludeWorkflows,
 			})
 			if err != nil {
 				return err
 			}
 			if dryRun {
-				return printCollectionPlan(cmd, params.Enterprise, tasks)
+				return printCollectionPlan(cmd, params, tasks)
 			}
 			return runCollectionTasks(cmd, version, out, params, tasks, force, verbose, newClient)
 		},
@@ -66,6 +68,7 @@ func newActivityCollectCommand(version string, newClient apiFactory) *cobra.Comm
 	flags.BoolVar(&verbose, "verbose", false, "Show additional task progress")
 	flags.StringVar(&enterprise, "enterprise", "", "Enterprise slug")
 	flags.StringArrayVar(&orgs, "org", nil, "Organization login (repeatable)")
+	flags.BoolVar(&auditIncludeWorkflows, "audit-include-workflows", false, "Include workflows.* audit events")
 	flags.Bool("raw", false, "Raw API responses (not supported yet)")
 	flags.BoolVar(&dryRun, "dry-run", false, "Show tasks and estimated minimum requests without fetching data")
 	flags.Bool("strict", false, "Strict completion (not supported yet)")
@@ -88,10 +91,10 @@ func parseTimeFlag(name, value string) (time.Time, error) {
 	return time.Time{}, fmt.Errorf("--%s must be a date (YYYY-MM-DD) or an RFC3339 timestamp, got %q", name, value)
 }
 
-func printCollectionPlan(cmd *cobra.Command, enterprise string, tasks []activity.SearchTask) error {
+func printCollectionPlan(cmd *cobra.Command, params activity.Params, tasks []activity.SearchTask) error {
 	total := 0
-	if enterprise != "" {
-		if _, err := fmt.Fprintf(cmd.OutOrStdout(), "enterprise:%s will be expanded into organizations at run time (estimated minimum 1 discovery request; expanded tasks are not included below).\n", enterprise); err != nil {
+	if params.Enterprise != "" {
+		if _, err := fmt.Fprintf(cmd.OutOrStdout(), "enterprise:%s will be expanded into organizations at run time (estimated minimum 1 discovery request; expanded tasks are not included below).\n", params.Enterprise); err != nil {
 			return err
 		}
 		total++
@@ -103,6 +106,17 @@ func printCollectionPlan(cmd *cobra.Command, enterprise string, tasks []activity
 			return err
 		}
 		total += minimum
+	}
+	output := "Output files: manifest.json, activities.jsonl, index.jsonl, SCHEMA.md"
+	if slices.Contains(params.Types, "audit") {
+		workflows := "excluded"
+		if params.AuditIncludeWorkflows {
+			workflows = "included"
+		}
+		output += ", audit.jsonl (workflows.* " + workflows + ")"
+	}
+	if _, err := fmt.Fprintln(cmd.OutOrStdout(), output); err != nil {
+		return err
 	}
 	_, err := fmt.Fprintf(cmd.OutOrStdout(), "Total estimated minimum without shared results: %d request(s). Actual counts depend on results, pagination, overlap, retries, and checkpoints.\n", total)
 	return err

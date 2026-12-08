@@ -164,10 +164,22 @@ func (s *Store) BuildActivities() error {
 	if err != nil {
 		return err
 	}
+	entries = slices.DeleteFunc(entries, func(entry activity.Activity) bool { return entry.Type == "audit" })
 	return writeJSONL(filepath.Join(s.dir, "activities.jsonl"), entries)
 }
 
-// WriteOutputs publishes the activities, schema, and manifest for a run.
+// ReadManifest reads the last published summary for the current run directory.
+func (s *Store) ReadManifest() (activity.Manifest, error) {
+	var manifest activity.Manifest
+	data, err := os.ReadFile(filepath.Join(s.dir, "manifest.json"))
+	if err != nil {
+		return manifest, err
+	}
+	err = json.Unmarshal(data, &manifest)
+	return manifest, err
+}
+
+// WriteOutputs publishes the activity files, schema, and manifest for a run.
 // Counts reflect the deduplicated activities written, including resumed spools.
 func (s *Store) WriteOutputs(manifest activity.Manifest, schema string) error {
 	s.mu.Lock()
@@ -186,6 +198,8 @@ func (s *Store) WriteOutputs(manifest activity.Manifest, schema string) error {
 			manifest.Counts[eventType] = 0
 		}
 	}
+	activities := entries[:0]
+	var audits []activity.Activity
 	for _, entry := range entries {
 		manifest.Counts[entry.Type]++
 		if entry.Type == "audit" {
@@ -194,25 +208,26 @@ func (s *Store) WriteOutputs(manifest activity.Manifest, schema string) error {
 				return fmt.Errorf("decode audit action: %w", err)
 			}
 			manifest.AuditActionCounts[data.Action]++
+			audits = append(audits, entry)
+			continue
 		}
+		activities = append(activities, entry)
 	}
-	index, err := activityIndex(entries)
+	index, err := activityIndex(activities)
 	if err != nil {
 		return err
 	}
 	manifest.Files = make(map[string]activity.OutputFile)
-	if err := writeJSONL(filepath.Join(s.dir, "activities.jsonl"), entries); err != nil {
-		return fmt.Errorf("write activities: %w", err)
+	if err := publishJSONL(s.dir, "activities.jsonl", activities, manifest.Files); err != nil {
+		return err
 	}
-	if err := writeJSONL(filepath.Join(s.dir, "index.jsonl"), index); err != nil {
-		return fmt.Errorf("write index: %w", err)
+	if err := publishJSONL(s.dir, "index.jsonl", index, manifest.Files); err != nil {
+		return err
 	}
-	for _, name := range []string{"activities.jsonl", "index.jsonl"} {
-		info, err := os.Stat(filepath.Join(s.dir, name))
-		if err != nil {
+	if len(audits) != 0 || slices.Contains(manifest.Params.Types, "audit") {
+		if err := publishJSONL(s.dir, "audit.jsonl", audits, manifest.Files); err != nil {
 			return err
 		}
-		manifest.Files[name] = activity.OutputFile{Records: len(entries), Bytes: info.Size()}
 	}
 	if err := atomicWrite(filepath.Join(s.dir, "SCHEMA.md"), func(w io.Writer) error {
 		_, err := io.WriteString(w, schema)
@@ -224,6 +239,19 @@ func (s *Store) WriteOutputs(manifest activity.Manifest, schema string) error {
 	return atomicWrite(filepath.Join(s.dir, "manifest.json"), func(w io.Writer) error {
 		return writeManifest(w, manifest)
 	})
+}
+
+func publishJSONL[T any](dir, name string, entries []T, files map[string]activity.OutputFile) error {
+	path := filepath.Join(dir, name)
+	if err := writeJSONL(path, entries); err != nil {
+		return fmt.Errorf("write %s: %w", name, err)
+	}
+	info, err := os.Stat(path)
+	if err != nil {
+		return err
+	}
+	files[name] = activity.OutputFile{Records: len(entries), Bytes: info.Size()}
+	return nil
 }
 
 // The manifest includes its own byte length. Only the digit count of that
@@ -323,7 +351,7 @@ func runDir(out, host string, params activity.Params) (string, error) {
 		return "", err
 	}
 	// Version the collection state independently of the public schema.
-	const collectionVersion = "enterprise-activity-v3"
+	const collectionVersion = "audit-output-v4"
 	sum := sha256.Sum256(append([]byte(collectionVersion+"\x00"), data...))
 	const timestamp = "20060102T150405Z"
 	window := fmt.Sprintf("%s_%s_%x", params.From.Format(timestamp), params.To.Format(timestamp), sum[:12])
