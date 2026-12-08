@@ -101,19 +101,23 @@ func inPeriod(t time.Time, task activity.SearchTask) bool {
 }
 
 func (c *Collector) searchRange(ctx context.Context, document, prefix, field string, lo, hi time.Time, openEnd bool) ([]normalize.SearchNode, error) {
+	return searchRange[normalize.SearchNode](ctx, c.client, document, prefix, field, lo, hi, openEnd)
+}
+
+func searchRange[T any](ctx context.Context, client *ghclient.Client, document, prefix, field string, lo, hi time.Time, openEnd bool) ([]T, error) {
 	bounds := lo.Format(time.RFC3339) + ".." + hi.Format(time.RFC3339)
 	if openEnd {
 		bounds = ">=" + lo.Format(time.RFC3339)
 	}
 	query := prefix + " " + field + ":" + bounds
-	var matches []normalize.SearchNode
-	err := c.client.PaginateGraphQL(ctx, document, map[string]any{"query": query}, 25,
+	var matches []T
+	err := client.PaginateGraphQL(ctx, document, map[string]any{"query": query}, 25,
 		func(data json.RawMessage) (ghclient.PageInfo, error) {
 			var response struct {
 				Search *struct {
 					IssueCount *int
 					PageInfo   ghclient.PageInfo
-					Nodes      []normalize.SearchNode
+					Nodes      []T
 				}
 			}
 			if err := json.Unmarshal(data, &response); err != nil || response.Search == nil || response.Search.IssueCount == nil {
@@ -133,11 +137,11 @@ func (c *Collector) searchRange(ctx context.Context, document, prefix, field str
 		return nil, fmt.Errorf("GitHub search exceeds %d results in one second at %s", searchLimit, lo.Format(time.RFC3339))
 	}
 	mid := time.Unix(lo.Unix()+(hi.Unix()-lo.Unix())/2, 0).UTC()
-	left, err := c.searchRange(ctx, document, prefix, field, lo, mid, false)
+	left, err := searchRange[T](ctx, client, document, prefix, field, lo, mid, false)
 	if err != nil {
 		return nil, err
 	}
-	right, err := c.searchRange(ctx, document, prefix, field, mid.Add(time.Second), hi, openEnd)
+	right, err := searchRange[T](ctx, client, document, prefix, field, mid.Add(time.Second), hi, openEnd)
 	if err != nil {
 		return nil, err
 	}

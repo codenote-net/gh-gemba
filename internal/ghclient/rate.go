@@ -33,13 +33,15 @@ type quota struct {
 }
 
 type rateTransport struct {
-	config   Config
-	next     http.RoundTripper
-	buckets  map[bucket]*quota
-	blocked  time.Time
-	reason   string
-	requests int
-	waited   time.Duration
+	config           Config
+	next             http.RoundTripper
+	buckets          map[bucket]*quota
+	blocked          time.Time
+	reason           string
+	requests         int
+	requestsByBucket map[string]int
+	partialSSO       int
+	waited           time.Duration
 }
 
 // The caller holds the client's request slot through the entire response body.
@@ -65,11 +67,23 @@ func (t *rateTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 	}
 	q.lastStart = t.config.Now()
 	t.requests++
+	if t.requestsByBucket == nil {
+		t.requestsByBucket = make(map[string]int)
+	}
+	t.requestsByBucket[string(resource)]++
 	resp, err := t.next.RoundTrip(req)
 	if err != nil {
 		return nil, err
 	}
-	observed := t.quota(responseBucket(req.URL.Path, resp.Header))
+	actual := responseBucket(req.URL.Path, resp.Header)
+	if actual != resource {
+		t.requestsByBucket[string(resource)]--
+		t.requestsByBucket[string(actual)]++
+	}
+	if resp.StatusCode >= 200 && resp.StatusCode < 300 && partialSSO(resp.Header.Get(t.config.SSOHeader)) {
+		t.partialSSO++
+	}
+	observed := t.quota(actual)
 	observed.lastStart = q.lastStart
 	if remaining, reset, ok := quotaHeaders(resp.Header); ok {
 		observed.remaining, observed.reset = remaining, reset

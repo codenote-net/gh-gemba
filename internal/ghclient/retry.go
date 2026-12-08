@@ -73,6 +73,10 @@ func (c *Client) classify(r reply, err error, retries int) (retryPolicy, error) 
 		return retryPolicy{}, nil
 	}
 
+	sso := r.header.Get(c.config.SSOHeader)
+	if r.status == http.StatusForbidden && sso != "" && !partialSSO(sso) {
+		return retryPolicy{}, &SkipError{StatusCode: r.status, RequiresSSO: true, AuthorizationURL: ssoURL(sso)}
+	}
 	failure := &HTTPError{StatusCode: r.status}
 	switch r.status {
 	case http.StatusForbidden, http.StatusTooManyRequests:
@@ -91,8 +95,7 @@ func (c *Client) classify(r reply, err error, retries int) (retryPolicy, error) 
 	}
 
 	if r.status == http.StatusForbidden || r.status == http.StatusNotFound {
-		sso := r.header.Get(c.config.SSOHeader)
-		return retryPolicy{}, &SkipError{StatusCode: r.status, RequiresSSO: sso != "" && !strings.HasPrefix(sso, "partial-results")}
+		return retryPolicy{}, &SkipError{StatusCode: r.status, RequiresSSO: sso != "" && !partialSSO(sso), AuthorizationURL: ssoURL(sso)}
 	}
 	return retryPolicy{}, failure
 }

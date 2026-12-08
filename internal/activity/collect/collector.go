@@ -16,17 +16,18 @@ import (
 
 // Collector shares fetched details across overlapping tasks in one run.
 type Collector struct {
-	client        *ghclient.Client
-	now           time.Time
-	types         []string
-	opened        map[string]activity.Activity
-	parents       map[string]normalize.SearchNode
-	candidates    map[string][]normalize.SearchNode
-	details       map[string]details
-	inline        map[string][]normalize.ReviewComment
-	repositories  map[string]struct{}
-	defaultBranch map[string][]commitRecord
-	prCommits     map[string][]commitRecord
+	client             *ghclient.Client
+	now                time.Time
+	types              []string
+	opened             map[string]activity.Activity
+	parents            map[string]normalize.SearchNode
+	candidates         map[string][]normalize.SearchNode
+	details            map[string]details
+	inline             map[string][]normalize.ReviewComment
+	discussionComments map[string][]activity.Activity
+	repositories       map[string]struct{}
+	defaultBranch      map[string][]commitRecord
+	prCommits          map[string][]commitRecord
 }
 
 func New(client *ghclient.Client, types []string, now time.Time) *Collector {
@@ -35,7 +36,8 @@ func New(client *ghclient.Client, types []string, now time.Time) *Collector {
 		opened: make(map[string]activity.Activity), parents: make(map[string]normalize.SearchNode),
 		candidates: make(map[string][]normalize.SearchNode), details: make(map[string]details),
 		inline: make(map[string][]normalize.ReviewComment), repositories: make(map[string]struct{}),
-		defaultBranch: make(map[string][]commitRecord), prCommits: make(map[string][]commitRecord),
+		discussionComments: make(map[string][]activity.Activity),
+		defaultBranch:      make(map[string][]commitRecord), prCommits: make(map[string][]commitRecord),
 	}
 }
 
@@ -83,6 +85,10 @@ func (c *Collector) Run(ctx context.Context, task activity.SearchTask) ([]activi
 		return events, err
 	case "review", "comment":
 		return c.interactions(ctx, task)
+	case "discussion":
+		return c.discussions(ctx, task)
+	case "audit":
+		return c.audit(ctx, task)
 	case "commit":
 		return c.commits(ctx, task)
 	default:

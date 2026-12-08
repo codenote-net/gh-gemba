@@ -52,19 +52,44 @@ func runCollectionTasks(cmd *cobra.Command, version, out string, params activity
 	}
 	ctx, stderr := cmd.Context(), cmd.ErrOrStderr()
 	var client *ghclient.Client
-	needsClient := force || slices.ContainsFunc(tasks, func(task activity.SearchTask) bool {
+	getClient := func() (*ghclient.Client, error) {
+		if client != nil {
+			return client, nil
+		}
+		opened, err := openClient(stderr)
+		if err == nil {
+			client = opened
+		}
+		return opened, err
+	}
+	if force && ctx.Err() == nil {
+		if _, err := getClient(); err != nil {
+			return err
+		}
+		if err := checkpoints.Reset(); err != nil {
+			return fmt.Errorf("reset collection state: %w", err)
+		}
+	}
+	var expansion *activity.EnterpriseExpansion
+	var expansionSkip *activity.SkippedSource
+	if params.Enterprise != "" {
+		expansion, expansionSkip, err = resolveEnterprise(ctx, params, checkpoints, getClient, stderr)
+		if err != nil {
+			return err
+		}
+		var expanded []string
+		if expansion != nil {
+			expanded = expansion.Organizations
+		}
+		tasks = activity.Tasks(params, expanded)
+	}
+	needsClient := slices.ContainsFunc(tasks, func(task activity.SearchTask) bool {
 		saved, _ := checkpoints.Task(task.ID)
 		return saved.Status != activity.Done
 	})
 	if needsClient && ctx.Err() == nil {
-		client, err = openClient(stderr)
-		if err != nil {
+		if _, err := getClient(); err != nil {
 			return err
-		}
-		if force {
-			if err := checkpoints.Reset(); err != nil {
-				return fmt.Errorf("reset collection state: %w", err)
-			}
 		}
 	}
 
@@ -98,13 +123,29 @@ func runCollectionTasks(cmd *cobra.Command, version, out string, params activity
 	}
 	manifest := activity.Manifest{
 		SchemaVersion: 1, ToolVersion: version, Params: params, StartedAt: started, FinishedAt: time.Now().UTC(),
-		Status: "complete", Skipped: []activity.SkippedSource{},
+		Status: "complete", Tasks: []activity.Task{}, Skipped: []activity.SkippedSource{},
 		Caveats: []string{"GitHub search indexing and repository visibility can affect coverage."},
 	}
 	if client != nil {
 		stats := client.Stats()
 		manifest.RateLimit = activity.RateLimit{
-			RESTRemaining: stats.CoreRemaining, SearchRemaining: stats.SearchRemaining, GraphQLRemaining: stats.GraphQLRemaining, WaitedSeconds: stats.Waited.Seconds(),
+			RESTRemaining: stats.CoreRemaining, SearchRemaining: stats.SearchRemaining, GraphQLRemaining: stats.GraphQLRemaining,
+			AuditRemaining: stats.AuditRemaining, RequestsByBucket: stats.RequestsByBucket, WaitedSeconds: stats.Waited.Seconds(),
+		}
+	}
+	if expansion != nil {
+		manifest.ExpandedOrganizations = expansion.Organizations
+		if expansion.PartialSSO {
+			manifest.Caveats = append(manifest.Caveats, "Enterprise expansion may be partial due to missing GitHub SSO authorization.")
+		}
+	}
+	if expansionSkip != nil {
+		manifest.Skipped = append(manifest.Skipped, *expansionSkip)
+	}
+	if slices.Contains(params.Types, "audit") {
+		manifest.Caveats = append(manifest.Caveats, "Git events are outside the audit collection scope.")
+		if !slices.ContainsFunc(tasks, func(task activity.SearchTask) bool { return task.Type == "audit" }) {
+			manifest.Caveats = append(manifest.Caveats, "Audit logs require an available enterprise or organization scope. Repository scopes do not provide audit logs.")
 		}
 	}
 	if slices.Contains(params.Types, "commit") {
@@ -123,9 +164,12 @@ func runCollectionTasks(cmd *cobra.Command, version, out string, params activity
 			entry = activity.Task{ID: task.ID, Status: activity.Pending}
 		}
 		manifest.Tasks = append(manifest.Tasks, entry)
+		if entry.PartialSSO {
+			manifest.Caveats = append(manifest.Caveats, entry.ID+": results may be partial due to missing GitHub SSO authorization.")
+		}
 		switch entry.Status {
 		case activity.Skipped:
-			manifest.Skipped = append(manifest.Skipped, activity.SkippedSource{Source: entry.ID, Reason: entry.Reason})
+			manifest.Skipped = append(manifest.Skipped, activity.SkippedSource{Source: entry.ID, Reason: entry.Reason, Hint: entry.Hint})
 		case activity.Failed:
 			failed = true
 			manifest.Caveats = append(manifest.Caveats, entry.ID+": "+entry.Reason)
@@ -159,9 +203,11 @@ func runSearchTask(ctx context.Context, client *ghclient.Client, collector *coll
 	if err := checkpoints.SaveTask(entry); err != nil {
 		return incompleteRun{err}
 	}
-	before := client.Stats().Requests
+	before := client.Stats()
 	events, err := collector.Run(ctx, task)
-	entry.Requests += client.Stats().Requests - before
+	after := client.Stats()
+	entry.Requests += after.Requests - before.Requests
+	entry.PartialSSO = after.PartialSSO > before.PartialSSO
 	if ctx.Err() != nil {
 		err = errors.New("collection interrupted")
 	}
@@ -171,7 +217,7 @@ func runSearchTask(ctx context.Context, client *ghclient.Client, collector *coll
 			entry.Reason = gap.Reason
 			_, _ = fmt.Fprintf(stderr, "%s: %s\n", entry.ID, entry.Reason)
 		}
-		if err := checkpoints.CompleteTaskWithNote(entry.ID, entry.Requests, events, entry.Reason); err != nil {
+		if err := checkpoints.FinishTask(entry, events); err != nil {
 			return incompleteRun{err}
 		}
 		return nil
@@ -181,11 +227,23 @@ func runSearchTask(ctx context.Context, client *ghclient.Client, collector *coll
 	var skip *ghclient.SkipError
 	if errors.As(err, &skip) {
 		entry.Status = activity.Skipped
+		hint := ""
+		if task.Type == "audit" {
+			role := "organization owner"
+			if task.Enterprise != "" {
+				role = "enterprise owner"
+			}
+			hint = "Use a credential with the " + role + " role and read:audit_log. For GitHub CLI OAuth, run gh auth refresh -s read:audit_log."
+		}
+		entry.Hint = ssoHint(err, hint)
 	}
 	if saveErr := checkpoints.SaveTask(entry); saveErr != nil {
 		return incompleteRun{errors.Join(err, saveErr)}
 	}
-	_, _ = fmt.Fprintf(stderr, "%s: %s: %s\n", entry.ID, entry.Status, entry.Reason)
+	_, _ = fmt.Fprintf(stderr, "Warning: %s: %s: %s\n", entry.ID, entry.Status, entry.Reason)
+	if entry.Hint != "" {
+		_, _ = fmt.Fprintln(stderr, entry.Hint)
+	}
 	var failure *ghclient.HTTPError
 	if errors.As(err, &failure) && failure.StatusCode == http.StatusUnauthorized {
 		return err

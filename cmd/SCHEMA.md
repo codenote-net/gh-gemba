@@ -12,16 +12,16 @@ file metadata reflect the API response at collection time.
 | Field | Meaning |
 | --- | --- |
 | `schema_version` | Format version, currently 1 |
-| `id` | Event type followed by a colon and the GitHub node ID. Commits use `commit:<owner/repo>@<sha>` |
+| `id` | Event type followed by a colon and the GitHub node ID. Commits use `commit:<owner/repo>@<sha>`. Audit events use `audit:<_document_id>` |
 | `type` | The activity kind from the table below |
-| `occurred_at` | Creation time, review submission time, or commit committer time |
+| `occurred_at` | Creation time, review submission time, commit committer time, or audit event `@timestamp` |
 | `actor` | GitHub login of the user who performed the activity |
-| `host`, `org`, `repo`, `url` | GitHub host, repository owner, full repository name, and URL of the event |
-| `subject` | The item itself for opening events, or the parent issue or pull request for reviews and comments. Commit records omit it |
+| `host`, `org`, `repo`, `url` | GitHub host, organization or repository owner, full repository name, and URL of the event. Audit events take `org` and `repo` from the API and have an empty `url` |
+| `subject` | The item itself for opening events, or the parent issue, pull request, or discussion for reviews and comments. Commits and audit events omit it |
 | `data` | Type-specific fields below |
 | `sources` | Sorted list of API sources that produced the record |
 
-`subject.kind` is `issue` or `pull_request`. The remaining fields are
+`subject.kind` is `issue`, `pull_request`, or `discussion`. Discussion state is `OPEN` or `CLOSED`. The remaining fields are
 `number`, `title`, `author` (the original opener), and `state`. Metadata
 that GitHub does not supply can be omitted.
 
@@ -32,6 +32,9 @@ that GitHub does not supply can be omitted.
 | `pr_review` | Review `state`, Markdown `body`, and UTC `submitted_at` |
 | `pr_review_comment` | Markdown `body`, file `path`, diff `line`, and numeric `review_id`. Line and review ID can be null |
 | `issue_comment` | Markdown `body`. Use `subject.kind` to distinguish PR conversation comments from issue comments |
+| `discussion_opened` | `title`, Markdown `body`, category name in `category`, boolean `has_answer`, and `comments_count` |
+| `discussion_comment` | Markdown `body`, boolean `is_reply` for a reply to a comment, and boolean `is_answer` for a comment marked as the answer |
+| `audit` | `action`, `_document_id`, numeric epoch milliseconds in `@timestamp`, and additional event fields that vary by action |
 | `commit` | `sha`, `message`, UTC `authored_at` and `committed_at`, `additions`, `deletions`, optional `pr_number`, and the commit linkage fields below |
 
 Pull request `base` and `head` are ref names. Open and unmerged items have null
@@ -39,6 +42,24 @@ close or merge timestamps, respectively. `labels` is a sorted list of names.
 Each entry in `files` has `path`, `additions`, `deletions`, and GitHub
 `change_type`. A true `files_truncated` means GitHub returned fewer files
 than the PR's reported total.
+
+## Audit events
+
+Only web audit events are collected. Audit data can contain sensitive operational
+details. Keep the output within the audience authorized to see it.
+
+Audit records omit credential-related keys recursively. Examples include
+`hashed_token`, `token_id`, `token_scopes`, and
+`request_access_security_header`. Keys containing token, password, secret,
+credential, authorization, cookie, private key, or security header are removed
+regardless of case and punctuation.
+
+Group audit events by action from the compact index.
+
+```sh
+jq -s 'map(select(.type == "audit")) | group_by(.action) |
+  map({action: .[0].action, count: length}) | sort_by(-.count)' index.jsonl
+```
 
 ## Activity index
 
@@ -53,6 +74,9 @@ Each line has `id`, `type`, `occurred_at`, `repo`, `url`, and the original
 | `pr_review` | `state`, `body_chars` |
 | `pr_review_comment` | `path`, `body_chars` |
 | `issue_comment` | `body_chars` |
+| `discussion_opened` | `category`, `has_answer`, `comments_count`, `body_chars` |
+| `discussion_comment` | `is_reply`, `is_answer`, `body_chars` |
+| `audit` | `action`; the repository is in the common `repo` field when available |
 | `commit` | `sha`, `message_subject`, `additions`, `deletions`, optional `pr_number`, and the commit linkage fields |
 
 `body_chars` counts Unicode code points in the original body. `message_subject`
@@ -94,18 +118,23 @@ jq -s '
 
 `manifest.json` includes the input `params`, tool and schema versions, UTC
 `started_at` and `finished_at` times, overall `status`, and deduplicated
-`counts`. Each entry in `tasks` has an `id`, `status`, number of API
+`counts`. `expanded_organizations` lists enterprise member organizations visible
+at discovery time. `audit_action_counts` counts deduplicated audit records by
+action. Each entry in `tasks` has an `id`, `status`, number of API
 `requests`, number of `items`, and a `reason` when available. The
-`skipped` entries explain unavailable sources, and `caveats` describe
-known coverage gaps such as search indexing, commit visibility, or squash
-merges. An interrupted or failed run can contain records from completed tasks.
+`skipped` entries report unavailable sources, reasons, and applicable remedies in `hint`.
+An SSO hint may include GitHub’s temporary authorization URL. `caveats` describe
+known coverage gaps such as search indexing, commit visibility, partial SSO results,
+and audit retention. When a requested audit period starts before the retention
+window, the caveat includes the oldest retrieved event time if available. An interrupted or failed run can contain records from completed tasks.
 A zero count with a relevant caveat may reflect a coverage gap. `files`
 reports `records` and `bytes` for every published output file. The manifest
 is one JSON record, and this Markdown document has zero records.
 
-`rate_limit.rest_remaining`, `search_remaining`, and `graphql_remaining`
-are the last observed core, REST search, and GraphQL quotas during the
-invocation. Unobserved quotas are null. `waited_seconds` is elapsed API wait time.
+`rate_limit.rest_remaining`, `search_remaining`, `graphql_remaining`, and
+`audit_remaining` are the last observed core, REST search, GraphQL, and audit
+quotas during the invocation. Unobserved quotas are null. `requests_by_bucket`
+counts API requests sent in the invocation. `waited_seconds` is elapsed API wait time.
 
 ```sh
 jq '{status, counts, caveats, files}' manifest.json

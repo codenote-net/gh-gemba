@@ -74,12 +74,13 @@ func (s *Store) SaveTask(task activity.Task) error {
 
 // CompleteTask publishes the spool before marking the task done.
 func (s *Store) CompleteTask(id string, requests int, entries []activity.Activity) error {
-	return s.CompleteTaskWithNote(id, requests, entries, "")
+	return s.FinishTask(activity.Task{ID: id, Requests: requests}, entries)
 }
 
-// CompleteTaskWithNote also persists a known coverage limitation.
-func (s *Store) CompleteTaskWithNote(id string, requests int, entries []activity.Activity, note string) error {
-	task := activity.Task{ID: id, Status: activity.Done, Requests: requests, Items: len(entries), Reason: note}
+// FinishTask publishes the spool and preserves any task coverage metadata.
+func (s *Store) FinishTask(task activity.Task, entries []activity.Activity) error {
+	task.Status, task.Items = activity.Done, len(entries)
+	id := task.ID
 	if err := validateTask(task); err != nil {
 		return err
 	}
@@ -107,6 +108,33 @@ func (s *Store) ReadSpool(id string) ([]activity.Activity, error) {
 		return nil
 	})
 	return entries, err
+}
+
+// Enterprise reads the successful expansion saved with the run checkpoints.
+func (s *Store) Enterprise() (*activity.EnterpriseExpansion, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	data, err := os.ReadFile(s.statePath("enterprise.json"))
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	var state *activity.EnterpriseExpansion
+	if err := json.Unmarshal(data, &state); err != nil || state == nil || state.Organizations == nil {
+		return nil, errors.New("invalid enterprise expansion checkpoint")
+	}
+	return state, nil
+}
+
+// SaveEnterprise persists a successful expansion for network-free resumption.
+func (s *Store) SaveEnterprise(state activity.EnterpriseExpansion) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return atomicWrite(s.statePath("enterprise.json"), func(w io.Writer) error {
+		return json.NewEncoder(w).Encode(state)
+	})
 }
 
 // Reset discards the checkpoints and spool for a forced rerun.
@@ -149,6 +177,10 @@ func (s *Store) WriteOutputs(manifest activity.Manifest, schema string) error {
 		return err
 	}
 	manifest.Counts = make(map[string]int)
+	manifest.AuditActionCounts = make(map[string]int)
+	if manifest.ExpandedOrganizations == nil {
+		manifest.ExpandedOrganizations = []string{}
+	}
 	for _, kind := range manifest.Params.Types {
 		for _, eventType := range outputTypes[kind] {
 			manifest.Counts[eventType] = 0
@@ -156,6 +188,13 @@ func (s *Store) WriteOutputs(manifest activity.Manifest, schema string) error {
 	}
 	for _, entry := range entries {
 		manifest.Counts[entry.Type]++
+		if entry.Type == "audit" {
+			var data struct{ Action string }
+			if err := json.Unmarshal(entry.Data, &data); err != nil {
+				return fmt.Errorf("decode audit action: %w", err)
+			}
+			manifest.AuditActionCounts[data.Action]++
+		}
 	}
 	index, err := activityIndex(entries)
 	if err != nil {
@@ -208,6 +247,7 @@ func writeManifest(w io.Writer, manifest activity.Manifest) error {
 var outputTypes = map[string][]string{
 	"pr": {"pr_opened"}, "issue": {"issue_opened"}, "review": {"pr_review"},
 	"comment": {"issue_comment", "pr_review_comment"}, "commit": {"commit"},
+	"audit": {"audit"}, "discussion": {"discussion_opened", "discussion_comment"},
 }
 
 func (s *Store) assembleActivities() ([]activity.Activity, error) {
@@ -283,7 +323,7 @@ func runDir(out, host string, params activity.Params) (string, error) {
 		return "", err
 	}
 	// Version the collection state independently of the public schema.
-	const collectionVersion = "commit-linkage-v2"
+	const collectionVersion = "enterprise-activity-v3"
 	sum := sha256.Sum256(append([]byte(collectionVersion+"\x00"), data...))
 	const timestamp = "20060102T150405Z"
 	window := fmt.Sprintf("%s_%s_%x", params.From.Format(timestamp), params.To.Format(timestamp), sum[:12])

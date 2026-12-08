@@ -43,11 +43,13 @@ type Params struct {
 
 // Task records checkpoint status and counts for a unit of collection.
 type Task struct {
-	ID       string     `json:"id"`
-	Status   TaskStatus `json:"status"`
-	Requests int        `json:"requests"`
-	Items    int        `json:"items"`
-	Reason   string     `json:"reason,omitempty"`
+	ID         string     `json:"id"`
+	Status     TaskStatus `json:"status"`
+	Requests   int        `json:"requests"`
+	Items      int        `json:"items"`
+	Reason     string     `json:"reason,omitempty"`
+	Hint       string     `json:"hint,omitempty"`
+	PartialSSO bool       `json:"partial_sso,omitempty"`
 }
 
 // TaskStatus describes a checkpoint's progress.
@@ -62,18 +64,26 @@ const (
 
 // Manifest describes the run, its results, and known coverage gaps.
 type Manifest struct {
-	SchemaVersion int                   `json:"schema_version"`
-	ToolVersion   string                `json:"tool_version"`
-	Params        Params                `json:"params"`
-	StartedAt     time.Time             `json:"started_at"`
-	FinishedAt    time.Time             `json:"finished_at"`
-	Status        string                `json:"status"`
-	Counts        map[string]int        `json:"counts"`
-	Tasks         []Task                `json:"tasks"`
-	Skipped       []SkippedSource       `json:"skipped"`
-	Caveats       []string              `json:"caveats"`
-	RateLimit     RateLimit             `json:"rate_limit"`
-	Files         map[string]OutputFile `json:"files"`
+	SchemaVersion         int                   `json:"schema_version"`
+	ToolVersion           string                `json:"tool_version"`
+	Params                Params                `json:"params"`
+	StartedAt             time.Time             `json:"started_at"`
+	FinishedAt            time.Time             `json:"finished_at"`
+	Status                string                `json:"status"`
+	ExpandedOrganizations []string              `json:"expanded_organizations"`
+	AuditActionCounts     map[string]int        `json:"audit_action_counts"`
+	Counts                map[string]int        `json:"counts"`
+	Tasks                 []Task                `json:"tasks"`
+	Skipped               []SkippedSource       `json:"skipped"`
+	Caveats               []string              `json:"caveats"`
+	RateLimit             RateLimit             `json:"rate_limit"`
+	Files                 map[string]OutputFile `json:"files"`
+}
+
+// EnterpriseExpansion records completed discovery for resuming a run.
+type EnterpriseExpansion struct {
+	Organizations []string `json:"organizations"`
+	PartialSSO    bool     `json:"partial_sso,omitempty"`
 }
 
 // OutputFile describes a published file. Text documentation has zero records.
@@ -91,8 +101,10 @@ type SkippedSource struct {
 
 // RateLimit summarizes the run's quota observations.
 type RateLimit struct {
-	RESTRemaining    *int    `json:"rest_remaining"`
-	SearchRemaining  *int    `json:"search_remaining"`
-	GraphQLRemaining *int    `json:"graphql_remaining"`
-	WaitedSeconds    float64 `json:"waited_seconds"`
+	RESTRemaining    *int           `json:"rest_remaining"`
+	SearchRemaining  *int           `json:"search_remaining"`
+	GraphQLRemaining *int           `json:"graphql_remaining"`
+	AuditRemaining   *int           `json:"audit_remaining"`
+	RequestsByBucket map[string]int `json:"requests_by_bucket,omitempty"`
+	WaitedSeconds    float64        `json:"waited_seconds"`
 }
