@@ -4,7 +4,8 @@
 2. Read `index.jsonl` to identify activity and the IDs that need more detail.
 3. Use `jq` to retrieve just those records from `activities.jsonl`. Keep the full activity file out of the agent's context.
 
-`activities.jsonl` contains one JSON object per event, sorted by UTC
+`activities.jsonl` contains one JSON object per non-audit event. Audit events
+are written separately to `audit.jsonl`. Each file is sorted by UTC
 `occurred_at` and then by `id`. Events fall in the half-open UTC interval
 `[params.from, params.to)`. Pull request and issue state, counts, labels, and
 file metadata reflect the API response at collection time.
@@ -45,20 +46,30 @@ than the PR's reported total.
 
 ## Audit events
 
-Only web audit events are collected. Audit data can contain sensitive operational
-details. Keep the output within the audience authorized to see it.
+The collector writes web audit events to `audit.jsonl` and keeps them out of
+`activities.jsonl` and `index.jsonl`. When audit is selected but yields zero
+records, `audit.jsonl` is empty. When `--types` omits audit, the file is absent.
+Audit data can contain sensitive operational details. Keep the output within
+the audience authorized to see it.
+
+The collector asks GitHub to filter out actions beginning with `workflows.` by default. Use
+`--audit-include-workflows` to include them. The manifest records the setting
+in `params.audit_include_workflows`. Its caveats explain the exclusion and why
+the excluded count is unavailable.
 
 Audit records omit credential-related keys recursively. Examples include
 `hashed_token`, `token_id`, `token_scopes`, and
 `request_access_security_header`. Keys containing token, password, secret,
 credential, authorization, cookie, private key, or security header are removed
-regardless of case and punctuation.
+regardless of case and punctuation. The same recursive filter removes
+`external_identity_nameid`, `external_identity_username`, `user_agent`,
+`request_id`, and `actor_location`.
 
-Group audit events by action from the compact index.
+Read audit action counts from the manifest or select actions from the audit file.
 
 ```sh
-jq -s 'map(select(.type == "audit")) | group_by(.action) |
-  map({action: .[0].action, count: length}) | sort_by(-.count)' index.jsonl
+jq '.audit_action_counts' manifest.json
+jq 'select(.data.action == "pull_request.create")' audit.jsonl
 ```
 
 ## Activity index
@@ -76,7 +87,6 @@ Each line has `id`, `type`, `occurred_at`, `repo`, `url`, and the original
 | `issue_comment` | `body_chars` |
 | `discussion_opened` | `category`, `has_answer`, `comments_count`, `body_chars` |
 | `discussion_comment` | `is_reply`, `is_answer`, `body_chars` |
-| `audit` | `action`; the repository is in the common `repo` field when available |
 | `commit` | `sha`, `message_subject`, `additions`, `deletions`, optional `pr_number`, and the commit linkage fields |
 
 `body_chars` counts Unicode code points in the original body. `message_subject`
@@ -118,9 +128,15 @@ jq -s '
 
 `manifest.json` includes the input `params`, tool and schema versions, UTC
 `started_at` and `finished_at` times, overall `status`, and deduplicated
-`counts`. `expanded_organizations` lists enterprise member organizations visible
-at discovery time. `audit_action_counts` counts deduplicated audit records by
-action. Each entry in `tasks` has an `id`, `status`, number of API
+`counts` across both event files. A rerun that makes no requests and reuses
+completed checkpoints keeps the original timestamps and quota observations.
+A forced recollection records fresh invocation metadata.
+`expanded_organizations` lists enterprise member organizations visible at
+discovery time. `audit_action_counts` counts deduplicated audit records by
+action. Deleted or inaccessible repositories can leave audit events without
+corresponding pull requests, issues, or comments in GitHub search. In these
+cases, `pull_request.create` can exceed `pr_opened`. Each entry in `tasks`
+has an `id`, `status`, number of API
 `requests`, number of `items`, and a `reason` when available. The
 `skipped` entries report unavailable sources, reasons, and applicable remedies in `hint`.
 An SSO hint may include GitHub’s temporary authorization URL. `caveats` describe
