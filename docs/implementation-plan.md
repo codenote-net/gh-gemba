@@ -128,7 +128,7 @@ Search alone misses some commits, so use the union of the following sources to i
 3. Repositories of PRs found in 4.1.
 4. Repositories found by commit search `author:U org:O committer-date:A..B` (default branches only, with a 1,000-result limit).
 
-List commits for each repository and add commits from PRs opened by the user that were updated in the period. Deduplicate by repository and SHA. The REST listing starts at the default branch. Its date bounds use committer time, which is also the activity timestamp. Round API bounds outward and filter against the exact half-open interval locally. Commit statistics missing from REST listings are retrieved in batches using GraphQL metadata fields. PR commit pagination uses GraphQL. An explicit repository scope already fixes the repository set, so organization-wide discovery is unnecessary for that scope.
+List commits for each repository and add the user's commits from PRs they opened that were updated on or after the period start. Filter commits by committer time using the exact half-open interval and deduplicate by repository and SHA. The REST listing starts at the default branch. Its date bounds use committer time, which is also the activity timestamp. Round API bounds outward and apply the exact interval locally. Commit statistics missing from REST listings are retrieved in batches using GraphQL metadata fields. PR commit pagination uses GraphQL. Actual request counts can exceed the dry-run minimum because the candidate search includes PRs updated after the period ends. An explicit repository scope already fixes the repository set, so organization-wide discovery is unnecessary for that scope.
 
 Document these limitations in the manifest.
 

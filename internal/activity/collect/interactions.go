@@ -24,7 +24,7 @@ type details struct {
 const reviewFields = "id state body url submittedAt author { login }"
 const commentFields = "id body url createdAt author { login }"
 
-func (c *Collector) candidateSearch(ctx context.Context, task activity.SearchTask, qualifier string, bounded bool) ([]normalize.SearchNode, error) {
+func (c *Collector) candidateSearch(ctx context.Context, task activity.SearchTask, qualifier string) ([]normalize.SearchNode, error) {
 	key := qualifier + ":" + task.Scope()
 	if saved, ok := c.candidates[key]; ok {
 		return saved, nil
@@ -43,13 +43,10 @@ func (c *Collector) candidateSearch(ctx context.Context, task activity.SearchTas
 	}`
 	lo := task.From.Truncate(time.Second)
 	hi := c.now.Truncate(time.Second)
-	if bounded {
-		hi = lastSecond(task.To)
-	}
 	if hi.Before(lo) {
 		hi = lo
 	}
-	nodes, err := c.searchRange(ctx, document, qualifier+" "+task.Scope(), "updated", lo, hi, !bounded)
+	nodes, err := c.searchRange(ctx, document, qualifier+" "+task.Scope(), "updated", lo, hi, true)
 	if err != nil {
 		return nil, err
 	}
@@ -73,7 +70,7 @@ func (c *Collector) candidateSearch(ctx context.Context, task activity.SearchTas
 }
 
 func (c *Collector) interactions(ctx context.Context, task activity.SearchTask) ([]activity.Activity, error) {
-	matches, err := c.candidateSearch(ctx, task, "type:pr reviewed-by:"+task.User, false)
+	matches, err := c.candidateSearch(ctx, task, "type:pr reviewed-by:"+task.User)
 	if err != nil {
 		return nil, err
 	}
@@ -82,7 +79,7 @@ func (c *Collector) interactions(ctx context.Context, task activity.SearchTask) 
 		unique[node.ID] = node
 	}
 	if task.Type == "comment" {
-		comments, err := c.candidateSearch(ctx, task, "commenter:"+task.User, false)
+		comments, err := c.candidateSearch(ctx, task, "commenter:"+task.User)
 		if err != nil {
 			return nil, err
 		}

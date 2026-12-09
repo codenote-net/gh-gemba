@@ -24,7 +24,7 @@ type commitRecord struct {
 }
 
 func (c *Collector) commits(ctx context.Context, task activity.SearchTask) ([]activity.Activity, error) {
-	prs, err := c.candidateSearch(ctx, task, "type:pr author:"+task.User, true)
+	prs, err := c.candidateSearch(ctx, task, "type:pr author:"+task.User)
 	if err != nil {
 		return nil, err
 	}
@@ -48,7 +48,7 @@ func (c *Collector) commits(ctx context.Context, task activity.SearchTask) ([]ac
 
 	byRepo := make(map[string]map[string]commitRecord)
 	for _, pr := range prs {
-		if pr.Typename != "PullRequest" || !inPeriod(pr.UpdatedAt, task) || !strings.EqualFold(pr.Author.Login, task.User) {
+		if pr.Typename != "PullRequest" || !strings.EqualFold(pr.Author.Login, task.User) {
 			continue
 		}
 		repo := strings.ToLower(pr.Repository.NameWithOwner)
