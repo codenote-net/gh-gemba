@@ -86,7 +86,7 @@ Run `gh gemba activity collect --help` for the CLI reference.
 | `--verbose` | Off | Show additional task progress on stderr |
 | `-h`, `--help` | Off | Show command help |
 
-Audit Git events are planned for a later milestone. See the [implementation plan](implementation-plan.md).
+Audit collection covers web events. Git events are outside its scope. See the [implementation plan](implementation-plan.md#deferred).
 
 ## Reading the output
 
