@@ -175,7 +175,7 @@ func TestActivityCollectCancellation(t *testing.T) {
 		fixtureItem(w, query)
 	})
 	out := t.TempDir()
-	interrupted := runCollection(t, ctx, out, factory)
+	interrupted := runCollection(t, ctx, out, factory, "--strict")
 	if ExitCode(interrupted.err) != 2 || !errors.Is(interrupted.err, context.Canceled) ||
 		interrupted.manifest.Status != "interrupted" || interrupted.manifest.Counts["issue_opened"] != 1 {
 		t.Fatalf("interrupted run: error = %v, manifest = %+v", interrupted.err, interrupted.manifest)
@@ -196,6 +196,65 @@ func TestActivityCollectSkipDoesNotFailRun(t *testing.T) {
 		len(result.manifest.Skipped) != 1 || result.manifest.Tasks[0].Status != activity.Skipped ||
 		!strings.Contains(result.stderr, "skipped") {
 		t.Fatalf("skipped run: error = %v, manifest = %+v", result.err, result.manifest)
+	}
+}
+
+func TestActivityCollectStrict(t *testing.T) {
+	for _, tt := range []struct {
+		name            string
+		response        int
+		partialSSO      bool
+		normal, strict  int
+		status, warning string
+		skips           int
+	}{
+		{name: "complete", response: http.StatusOK, status: "complete"},
+		{name: "skipped", response: http.StatusForbidden, strict: 3, status: "complete", warning: "skipped", skips: 1},
+		{name: "partial SSO", response: http.StatusOK, partialSSO: true, strict: 3, status: "complete", warning: "partial results due to missing GitHub SSO"},
+		{name: "failed", response: http.StatusUnprocessableEntity, normal: 2, strict: 3, status: "failed", warning: "failed"},
+		{name: "unauthorized", response: http.StatusUnauthorized, normal: 1, strict: 1, status: "failed", warning: "authentication failed"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			factory := testAPIFactory(t, func(w http.ResponseWriter, _ *http.Request, query string) {
+				if strings.HasPrefix(query, "type:pr ") {
+					if tt.response != http.StatusOK {
+						w.WriteHeader(tt.response)
+						return
+					}
+					if tt.partialSSO {
+						w.Header().Set("X-GitHub-SSO", "partial-results; organizations=123")
+					}
+				}
+				fixtureItem(w, query)
+			})
+			out := t.TempDir()
+			normal := runCollection(t, t.Context(), out, factory)
+			if ExitCode(normal.err) != tt.normal {
+				t.Fatalf("normal run error = %v, want exit %d", normal.err, tt.normal)
+			}
+			before, err := os.ReadFile(filepath.Join(normal.dir, "index.jsonl"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if tt.response == http.StatusOK {
+				factory = func(io.Writer) (*ghclient.Client, error) {
+					t.Fatal("completed run opened an API client")
+					return nil, nil
+				}
+			}
+			strict := runCollection(t, t.Context(), out, factory, "--strict")
+			if ExitCode(strict.err) != tt.strict || strict.manifest.Status != tt.status ||
+				len(strict.manifest.Skipped) != tt.skips || !strings.Contains(strict.stderr, tt.warning) {
+				t.Fatalf("strict run error = %v, want exit %d, manifest = %+v, stderr = %q", strict.err, tt.strict, strict.manifest, strict.stderr)
+			}
+			if normal.dir != strict.dir || !bytes.Equal(normal.activities, strict.activities) {
+				t.Fatal("strict mode changed the output directory or activities")
+			}
+			after, err := os.ReadFile(filepath.Join(strict.dir, "index.jsonl"))
+			if err != nil || !bytes.Equal(before, after) {
+				t.Fatalf("strict mode changed the index, read error = %v", err)
+			}
+		})
 	}
 }
 
@@ -229,7 +288,7 @@ func TestDryRunDoesNotOpenClientOrWriteFiles(t *testing.T) {
 	})
 	command.SetOut(&stdout)
 	command.SetArgs([]string{"--user", "octocat", "--org", "acme", "--repo", "acme/api", "--from", "2026-10-01", "--to", "2026-10-02",
-		"--out", out, "--dry-run", "--force"})
+		"--out", out, "--dry-run", "--force", "--strict"})
 	if err := command.ExecuteContext(t.Context()); err != nil {
 		t.Fatal(err)
 	}

@@ -32,10 +32,18 @@ type incompleteRun struct{ error }
 
 func (e incompleteRun) Unwrap() error { return e.error }
 
+type strictRun struct{ error }
+
+func (e strictRun) Unwrap() error { return e.error }
+
 // ExitCode maps command errors to process exit status.
 func ExitCode(err error) int {
 	if err == nil {
 		return 0
+	}
+	var strict strictRun
+	if errors.As(err, &strict) {
+		return 3
 	}
 	var incomplete incompleteRun
 	if errors.As(err, &incomplete) {
@@ -44,7 +52,7 @@ func ExitCode(err error) int {
 	return 1
 }
 
-func runCollectionTasks(cmd *cobra.Command, version, out string, params activity.Params, tasks []activity.SearchTask, force, verbose bool, openClient apiFactory) error {
+func runCollectionTasks(cmd *cobra.Command, version, out string, params activity.Params, tasks []activity.SearchTask, force, verbose, strict bool, openClient apiFactory) error {
 	started := time.Now().UTC()
 	checkpoints, err := store.Open(out, "github.com", params)
 	if err != nil {
@@ -72,10 +80,11 @@ func runCollectionTasks(cmd *cobra.Command, version, out string, params activity
 	}
 	var expansion *activity.EnterpriseExpansion
 	var expansionSkip *activity.SkippedSource
+	var expansionErr error
 	if params.Enterprise != "" {
-		expansion, expansionSkip, err = resolveEnterprise(ctx, params, checkpoints, getClient, stderr)
-		if err != nil {
-			return err
+		expansion, expansionSkip, expansionErr = resolveEnterprise(ctx, params, checkpoints, getClient, stderr)
+		if expansionErr != nil && expansionSkip == nil {
+			return expansionErr
 		}
 		var expanded []string
 		if expansion != nil {
@@ -207,7 +216,31 @@ func runCollectionTasks(cmd *cobra.Command, version, out string, params activity
 	if _, err := fmt.Fprintln(cmd.OutOrStdout(), checkpoints.Dir()); err != nil {
 		return incompleteRun{errors.Join(stopped, err)}
 	}
-	return stopped
+	if !strict || manifest.Status == "interrupted" || isUnauthorized(stopped) {
+		return stopped
+	}
+	if isUnauthorized(expansionErr) {
+		return expansionErr
+	}
+	if manifest.Status == "failed" {
+		return strictRun{stopped}
+	}
+	if len(manifest.Skipped) > 0 {
+		first := manifest.Skipped[0]
+		return strictRun{fmt.Errorf("skipped %s: %s", first.Source, first.Reason)}
+	}
+	partialSource := ""
+	if i := slices.IndexFunc(manifest.Tasks, func(task activity.Task) bool { return task.PartialSSO }); i >= 0 {
+		partialSource = manifest.Tasks[i].ID
+	} else if expansion != nil && expansion.PartialSSO {
+		partialSource = "enterprise expansion: " + params.Enterprise
+	}
+	if partialSource != "" {
+		err := fmt.Errorf("%s: partial results due to missing GitHub SSO authorization", partialSource)
+		_, _ = fmt.Fprintf(stderr, "Warning: %s\n", err)
+		return strictRun{err}
+	}
+	return nil
 }
 
 func runSearchTask(ctx context.Context, client *ghclient.Client, collector *collect.Collector, checkpoints *store.Store, task activity.SearchTask, previousRequests int, stderr io.Writer) error {
@@ -256,9 +289,13 @@ func runSearchTask(ctx context.Context, client *ghclient.Client, collector *coll
 	if entry.Hint != "" {
 		_, _ = fmt.Fprintln(stderr, entry.Hint)
 	}
-	var failure *ghclient.HTTPError
-	if errors.As(err, &failure) && failure.StatusCode == http.StatusUnauthorized {
+	if isUnauthorized(err) {
 		return err
 	}
 	return nil
+}
+
+func isUnauthorized(err error) bool {
+	var failure *ghclient.HTTPError
+	return errors.As(err, &failure) && failure.StatusCode == http.StatusUnauthorized
 }

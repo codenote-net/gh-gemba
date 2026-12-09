@@ -27,9 +27,11 @@ A collection prints the output directory. Start with the counts, coverage caveat
 
 Progress goes to stderr. Rerun with the same arguments to resume incomplete tasks, or add `--force` to collect again.
 
+Use `--strict` in CI or scheduled runs to exit 3 if a source is skipped, collection is partial because of missing GitHub SSO authorization, or a task fails. The command still writes the output and prints its directory. Successful runs and valid dry runs exit 0. By default, skips also exit 0 and task failures exit 2. Interruptions exit 2 in either mode. Argument and authentication errors exit 1.
+
 Audit logs require an enterprise or organization scope and an appropriately authorized owner credential. For GitHub CLI OAuth, the audit log scope is `read:audit_log`, and enterprise expansion uses `read:enterprise`. Check `skipped` and `caveats` in the manifest for access, SSO, and retention issues. The manifest breaks audit counts down by action. Workflow events are excluded by default. Use `--audit-include-workflows` to include them.
 
-Raw responses, body truncation, strict mode, and audit Git events are planned for later milestones. See the [implementation plan](docs/implementation-plan.md).
+Raw responses, body truncation, and audit Git events are planned for later milestones. See the [implementation plan](docs/implementation-plan.md).
 
 Use this command within your permissions and follow your organization's rules. Output can include content from private repositories and audit logs you can access. The default output directory, `gh-gemba-out/`, is ignored by Git.
 

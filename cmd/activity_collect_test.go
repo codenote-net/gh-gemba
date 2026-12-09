@@ -2,6 +2,7 @@ package cmd
 
 import (
 	"io"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -28,7 +29,7 @@ func TestActivityCollectValidation(t *testing.T) {
 		{append(append([]string{}, base...), "--to=2017-10-02T00:00:00"), "--to must be a date"},
 		{append(append([]string{}, base...), "--from=2017-10-01T09:00:00+09:00", "--to=2017-10-01"), "--from must be earlier than --to"},
 	}
-	for _, name := range []string{"raw", "strict", "body-max-bytes=0"} {
+	for _, name := range []string{"raw", "body-max-bytes=0"} {
 		flag, _, _ := strings.Cut(name, "=")
 		tests = append(tests, struct {
 			args []string
@@ -41,7 +42,7 @@ func TestActivityCollectValidation(t *testing.T) {
 				t.Fatal("invalid input opened the API client")
 				return nil, nil
 			})
-			command.SetArgs(tt.args)
+			command.SetArgs(append(slices.Clone(tt.args), "--strict"))
 			command.SetErr(io.Discard)
 			if err := command.ExecuteContext(t.Context()); ExitCode(err) != 1 || !strings.Contains(err.Error(), tt.want) {
 				t.Fatalf("Execute() error = %v, want %q", err, tt.want)

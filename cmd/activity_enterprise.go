@@ -39,7 +39,8 @@ func resolveEnterprise(ctx context.Context, params activity.Params, checkpoints 
 		}
 		skipped := activity.SkippedSource{Source: "enterprise expansion: " + params.Enterprise, Reason: err.Error(), Hint: hint}
 		_, _ = fmt.Fprintf(stderr, "Warning: %s skipped: %s. %s\n", skipped.Source, skipped.Reason, skipped.Hint)
-		return nil, &skipped, nil
+		// Preserve the cause for the exit verdict after fallback collection.
+		return nil, &skipped, err
 	}
 	state = &activity.EnterpriseExpansion{Organizations: orgs, PartialSSO: client.Stats().PartialSSO > before}
 	if err := checkpoints.SaveEnterprise(*state); err != nil {

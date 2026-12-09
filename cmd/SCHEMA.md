@@ -139,6 +139,7 @@ cases, `pull_request.create` can exceed `pr_opened`. Each entry in `tasks`
 has an `id`, `status`, number of API
 `requests`, number of `items`, and a `reason` when available. The
 `skipped` entries report unavailable sources, reasons, and applicable remedies in `hint`.
+With `--strict`, skipped entries, partial results due to missing GitHub SSO authorization, or a failed task cause exit 3 after output is written. Authentication errors still exit 1 and interruptions still exit 2. A run can exit 3 with status `complete`. Task-level partial results appear as `partial_sso` in `tasks` and are also described in `caveats`. Partial enterprise expansion is described in `caveats`.
 An SSO hint may include GitHub’s temporary authorization URL. `caveats` describe
 known coverage gaps such as search indexing, commit visibility, partial SSO results,
 and audit retention. When a requested audit period starts before the retention

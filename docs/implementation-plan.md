@@ -82,7 +82,7 @@ gh gemba activity collect \
 | `--force` | false | Discards checkpoints and collects the data again |
 | `--dry-run` | false | Displays planned tasks, estimated request counts, and expected output files |
 | `--audit-include-workflows` | false | Includes actions in the `workflows.` audit category |
-| `--strict` | false | Returns a nonzero exit code if anything is skipped or fails |
+| `--strict` | false | Exits 3 for skipped sources, partial results due to missing GitHub SSO authorization, or a failed collection task |
 | `--body-max-bytes` | Unlimited | Maximum size of a body in bytes. Adds `truncated: true` when truncation occurs |
 
 At least one scope is required. When multiple scopes are specified, take their union and deduplicate by ID.
@@ -91,10 +91,12 @@ At least one scope is required. When multiple scopes are specified, take their u
 
 | Code | Meaning |
 |---|---|
-| 0 | Completed. Skips still produce exit code 0, with warnings in both the manifest and stderr |
-| 1 | Could not start, for example because of an argument or authentication error |
-| 2 | Some tasks failed and collection was interrupted. Rerunning can resume from where it stopped |
-| 3 | A skip or failure occurred with `--strict` enabled |
+| 0 | Completed or printed a valid dry run. By default, skips and partial SSO results also exit 0 |
+| 1 | Argument or authentication error, or collection could not start |
+| 2 | Collection was interrupted, a task failed without `--strict`, or output could not be published |
+| 3 | With `--strict`, the manifest records a skipped source, missing SSO caused partial results, or collection status is `failed` |
+
+Exit 3 still publishes the usual output files and prints the output directory to stdout. Stderr describes the skip or failure. Skips include failed enterprise expansion when collection can continue with an explicit organization or repository. Ordinary coverage caveats alone allow exit 0. Strict mode uses the same collection checkpoints and output directory as a default run.
 
 ## 4. Data sources
 
@@ -374,7 +376,8 @@ Future features should only need a new `cmd/<name>.go` and `internal/<name>/`, w
 
 ### M4: Finishing touches
 
-- `--raw`, `--body-max-bytes`, `--strict`, and Git events in the audit log.
+- Implemented `--strict` as an exit-code policy that also applies when completed checkpoints are reused.
+- `--raw`, `--body-max-bytes`, and Git events in the audit log.
 - README and `docs/activity.md`, covering usage, limitations, and example prompts to pass to an agent.
 - Release v0.1.0.
 
