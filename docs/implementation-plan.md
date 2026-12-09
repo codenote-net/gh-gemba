@@ -378,7 +378,7 @@ Future features should only need a new `cmd/<name>.go` and `internal/<name>/`, w
 
 - Implemented `--strict` as an exit-code policy that also applies when completed checkpoints are reused.
 - `--raw`, `--body-max-bytes`, and Git events in the audit log.
-- README and `docs/activity.md`, covering usage, limitations, and example prompts to pass to an agent.
+- Published a concise README example and the [activity collection guide](activity.md) with usage, limitations, and example prompts for an agent.
 - Release v0.1.0.
 
 ### Deferred
