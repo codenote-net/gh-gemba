@@ -155,7 +155,7 @@ func runCollectionTasks(cmd *cobra.Command, version, out string, params activity
 	}
 	if slices.Contains(params.Types, "commit") {
 		manifest.Caveats = append(manifest.Caveats,
-			"Commits on non-default branches without a pull request can be missed.",
+			"Commits reachable only from non-default branches can be missed if they are absent from the pull requests found by candidate search.",
 			"Commits whose author email is not linked to the GitHub account can be missed.",
 			"Squash and rebase merges can produce different SHAs for the same work. Check merge_pr_number and merge_pr_commits_in_output before counting commit rows. Unlinked commits may still overlap.")
 	}
