@@ -10,6 +10,9 @@ import (
 	"github.com/codenote-net/gh-gemba/cmd"
 )
 
+// releaseVersion is set by the release workflow.
+var releaseVersion string
+
 func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 	err := cmd.NewRootCommand(version()).ExecuteContext(ctx)
@@ -21,6 +24,9 @@ func main() {
 }
 
 func version() string {
+	if releaseVersion != "" {
+		return releaseVersion
+	}
 	if info, ok := debug.ReadBuildInfo(); ok && info.Main.Version != "" && info.Main.Version != "(devel)" {
 		return info.Main.Version
 	}
