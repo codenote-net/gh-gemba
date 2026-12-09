@@ -84,11 +84,9 @@ Run `gh gemba activity collect --help` for the CLI reference.
 | `--strict` | Off | Exit 3 for a skipped source, partial results due to missing SSO, or a failed task |
 | `--audit-include-workflows` | Off | Include `workflows.*` audit events |
 | `--verbose` | Off | Show additional task progress on stderr |
-| `--raw` | Off | Raw API output. Currently unsupported |
-| `--body-max-bytes` | `0` | Body truncation. Currently unsupported |
 | `-h`, `--help` | Off | Show command help |
 
-Raw API output, body truncation, and audit Git events are planned for later milestones. See the [implementation plan](implementation-plan.md).
+Audit Git events are planned for a later milestone. See the [implementation plan](implementation-plan.md).
 
 ## Reading the output
 

@@ -21,11 +21,6 @@ func newActivityCollectCommand(version string, newClient apiFactory) *cobra.Comm
 		Args:  cobra.NoArgs,
 		PreRunE: func(cmd *cobra.Command, _ []string) error {
 			flags := cmd.Flags()
-			for _, name := range []string{"raw", "body-max-bytes"} {
-				if flags.Changed(name) {
-					return fmt.Errorf("--%s is not supported yet", name)
-				}
-			}
 			if flags.Changed("enterprise") && enterprise == "" {
 				return errors.New("--enterprise requires an enterprise slug")
 			}
@@ -69,10 +64,8 @@ func newActivityCollectCommand(version string, newClient apiFactory) *cobra.Comm
 	flags.StringVar(&enterprise, "enterprise", "", "Enterprise slug")
 	flags.StringArrayVar(&orgs, "org", nil, "Organization login (repeatable)")
 	flags.BoolVar(&auditIncludeWorkflows, "audit-include-workflows", false, "Include workflows.* audit events")
-	flags.Bool("raw", false, "Raw API responses (not supported yet)")
 	flags.BoolVar(&dryRun, "dry-run", false, "Show tasks and estimated minimum requests without fetching data")
 	flags.BoolVar(&strict, "strict", false, "Exit 3 if a source is skipped, partial due to missing SSO, or fails")
-	flags.Int("body-max-bytes", 0, "Body truncation (not supported yet)")
 
 	// These flags are registered above.
 	_ = command.MarkFlagRequired("user")

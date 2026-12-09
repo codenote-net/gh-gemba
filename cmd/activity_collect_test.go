@@ -25,16 +25,11 @@ func TestActivityCollectValidation(t *testing.T) {
 		{append(append([]string{}, base...), "--repo=acme"), "owner/repo"},
 		{append(append([]string{}, base...), "--types=pr,unknown"), `activity type "unknown" is not supported yet`},
 		{append(append([]string{}, base...), "--types="), "--types requires"},
+		{append(slices.Clone(base), "--raw"), "unknown flag: --raw"},
+		{append(slices.Clone(base), "--body-max-bytes", "100"), "unknown flag: --body-max-bytes"},
 		{append(append([]string{}, base...), "--from=2017-02-30"), "--from must be a date"},
 		{append(append([]string{}, base...), "--to=2017-10-02T00:00:00"), "--to must be a date"},
 		{append(append([]string{}, base...), "--from=2017-10-01T09:00:00+09:00", "--to=2017-10-01"), "--from must be earlier than --to"},
-	}
-	for _, name := range []string{"raw", "body-max-bytes=0"} {
-		flag, _, _ := strings.Cut(name, "=")
-		tests = append(tests, struct {
-			args []string
-			want string
-		}{append(append([]string{}, base...), "--"+name), "--" + flag + " is not supported yet"})
 	}
 	for _, tt := range tests {
 		t.Run(tt.want, func(t *testing.T) {
