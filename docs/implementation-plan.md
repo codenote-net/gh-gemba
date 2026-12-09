@@ -143,7 +143,7 @@ Document these limitations in the manifest.
 - **Scope**. When `--enterprise` is specified, use the enterprise audit log as the source for its organizations. Use an explicitly requested organization's audit endpoint if enterprise expansion does not cover it. Repository scopes have no audit endpoint.
 - **Filtering and pagination**. Send an encoded `phrase` such as `actor:octocat created:2026-12-01T00:00:00Z..2026-12-06T00:00:00Z`, with whole-second UTC bounds rounded outward. Use `include=web` and `per_page=100`. Follow `Link` entries with `rel="next"` and preserve opaque cursors. Convert `@timestamp` from epoch milliseconds and apply the exact half-open interval after retrieval. Use `_document_id` for deduplication.
 - **Workflow filtering**. Append `-action:workflows` to the REST `phrase` by default. Read-only requests to both the enterprise and organization endpoints confirmed that the [category exclusion](https://docs.github.com/en/enterprise-cloud@latest/admin/monitoring-activity-in-your-enterprise/reviewing-audit-logs-for-your-enterprise/searching-the-audit-log-for-your-enterprise#search-based-on-the-action-performed) returns the remaining actions. The collector also drops any `workflows.` records returned despite the filter. With `--audit-include-workflows`, omit the qualifier and keep workflow events. GitHub does not supply a count of filtered events, so the manifest reports it as unavailable.
-- **Retention**. Record any part of the requested interval older than the documented 180-day web-event window. Git events are deferred to M4. Also record the oldest retrieved timestamp when available. A sparse or empty result does not establish the retention boundary. Always send a date filter because the unfiltered API defaults to three months.
+- **Retention**. Record any part of the requested interval older than the documented 180-day web-event window. Also record the oldest retrieved timestamp when available. A sparse or empty result does not establish the retention boundary. Always send a date filter because the unfiltered API defaults to three months. See [Deferred](#deferred) for audit Git events.
 - **Rate limit**. Pace audit requests using the documented limit of 1,750 requests per hour per endpoint and user/IP pair. Honor the observed rate-limit resource and reset headers.
 - **Overlap**. Some audit log events describe the same actions as activities such as PR creation. Keep them as a separate type (`type: "audit"`) in `audit.jsonl`. The manifest explains that audit events can survive repository deletion or loss of access even when GitHub search cannot retrieve the corresponding pull requests, issues, and comments.
 
@@ -360,7 +360,7 @@ Future features should only need a new `cmd/<name>.go` and `internal/<name>/`, w
 ### M3: Enterprise, audit logs, and discussions
 
 - Expand the enterprise scope with paginated GraphQL organization discovery and checkpoint successful discovery. Combine the result with explicit scopes and allow explicit scopes to continue if discovery fails.
-- Collect web audit events using the enterprise endpoint and any independently requested organization endpoints outside the expanded scope. Normalize by document ID and epoch-millisecond event time, strip credential-related fields recursively, and count events by action. Git events remain deferred.
+- Collect web audit events using the enterprise endpoint and any independently requested organization endpoints outside the expanded scope. Normalize by document ID and epoch-millisecond event time, strip credential-related fields recursively, and count events by action. See [Deferred](#deferred) for audit Git events.
 - Detect SSO authorization errors and partial results from the documented response header. Record unavailable sources and remedies while allowing other tasks to complete. Exercise missing permission and SSO responses with local HTTP fixtures.
 - Collect authored discussions with `author:` and discover discussion comments with `commenter:` and an open-ended `updated:` range. Paginate comments and their replies, and filter by the exact actor and interval. Discussions disabled or absent in a scope yield an empty result.
 - Version collection checkpoints so older runs retain their original state and resume semantics. Keep the published schema at version 1.
@@ -374,7 +374,6 @@ Future features should only need a new `cmd/<name>.go` and `internal/<name>/`, w
 ### M4: Finishing touches
 
 - Implemented `--strict` as an exit-code policy that also applies when completed checkpoints are reused.
-- Git events in the audit log.
 - Published a concise README example and the [activity collection guide](activity.md) with usage, limitations, and example prompts for an agent.
 - Release v0.1.0.
 
@@ -382,7 +381,7 @@ Future features should only need a new `cmd/<name>.go` and `internal/<name>/`, w
 
 - Saving raw API responses. Handling of sensitive fields stripped from normalized audit records still needs a design.
 - Body truncation. Readers can start with `index.jsonl` and use `jq` to retrieve only the full records they need.
-
+- Audit Git events have seven-day retention, which limits their value for retrospective weekly or monthly collection. The existing `commit` type covers delivered work, while collecting audit Git events requires `include=git` or `include=all` and design work for event shape, volume, rate limits, normalization, and sensitive-field removal.
 - GHES and ghe.com support (`--hostname`).
 - Collect timeline events such as PR merges and issue closures.
 - Use conditional requests with ETags to reduce the cost of recollecting data.
