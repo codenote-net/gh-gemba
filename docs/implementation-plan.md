@@ -65,8 +65,8 @@ gh gemba activity collect \
   --from <YYYY-MM-DD|RFC3339> --to <YYYY-MM-DD|RFC3339> \
   [--enterprise <slug>] [--org <org> ...] [--repo <owner/repo> ...] \
   [--types pr,issue,review,comment,commit,discussion,audit] \
-  [--out <dir>] [--raw] [--force] [--dry-run] [--strict] \
-  [--body-max-bytes <n>] [--audit-include-workflows] [--verbose]
+  [--out <dir>] [--force] [--dry-run] [--strict] \
+  [--audit-include-workflows] [--verbose]
 ```
 
 | Flag | Default | Description |
@@ -78,12 +78,10 @@ gh gemba activity collect \
 | `--repo` | None | Can be specified multiple times |
 | `--types` | All types | Restricts the activity types to collect |
 | `--out` | `./gh-gemba-out` | Output root directory |
-| `--raw` | false | Also saves the original API responses |
 | `--force` | false | Discards checkpoints and collects the data again |
 | `--dry-run` | false | Displays planned tasks, estimated request counts, and expected output files |
 | `--audit-include-workflows` | false | Includes actions in the `workflows.` audit category |
 | `--strict` | false | Exits 3 for skipped sources, partial results due to missing GitHub SSO authorization, or a failed collection task |
-| `--body-max-bytes` | Unlimited | Maximum size of a body in bytes. Adds `truncated: true` when truncation occurs |
 
 At least one scope is required. When multiple scopes are specified, take their union and deduplicate by ID.
 
@@ -166,7 +164,6 @@ Document these limitations in the manifest.
   index.jsonl
   audit.jsonl                    # When audit is selected
   SCHEMA.md
-  raw/<task-id>/page-0001.json    # When --raw is specified
   state/tasks.jsonl               # Checkpoints
   state/spool/<task-id>.jsonl     # Normalized intermediate data for each task
 ```
@@ -377,11 +374,14 @@ Future features should only need a new `cmd/<name>.go` and `internal/<name>/`, w
 ### M4: Finishing touches
 
 - Implemented `--strict` as an exit-code policy that also applies when completed checkpoints are reused.
-- `--raw`, `--body-max-bytes`, and Git events in the audit log.
+- Git events in the audit log.
 - Published a concise README example and the [activity collection guide](activity.md) with usage, limitations, and example prompts for an agent.
 - Release v0.1.0.
 
 ### Deferred
+
+- Saving raw API responses. Handling of sensitive fields stripped from normalized audit records still needs a design.
+- Body truncation. Readers can start with `index.jsonl` and use `jq` to retrieve only the full records they need.
 
 - GHES and ghe.com support (`--hostname`).
 - Collect timeline events such as PR merges and issue closures.
