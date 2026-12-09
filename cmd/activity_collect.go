@@ -13,7 +13,7 @@ import (
 func newActivityCollectCommand(version string, newClient apiFactory) *cobra.Command {
 	var user, from, to, out, enterprise string
 	var repos, orgs, types []string
-	var force, verbose, dryRun, auditIncludeWorkflows bool
+	var force, verbose, dryRun, strict, auditIncludeWorkflows bool
 
 	command := &cobra.Command{
 		Use:   "collect",
@@ -21,7 +21,7 @@ func newActivityCollectCommand(version string, newClient apiFactory) *cobra.Comm
 		Args:  cobra.NoArgs,
 		PreRunE: func(cmd *cobra.Command, _ []string) error {
 			flags := cmd.Flags()
-			for _, name := range []string{"raw", "body-max-bytes", "strict"} {
+			for _, name := range []string{"raw", "body-max-bytes"} {
 				if flags.Changed(name) {
 					return fmt.Errorf("--%s is not supported yet", name)
 				}
@@ -53,7 +53,7 @@ func newActivityCollectCommand(version string, newClient apiFactory) *cobra.Comm
 			if dryRun {
 				return printCollectionPlan(cmd, params, tasks)
 			}
-			return runCollectionTasks(cmd, version, out, params, tasks, force, verbose, newClient)
+			return runCollectionTasks(cmd, version, out, params, tasks, force, verbose, strict, newClient)
 		},
 	}
 
@@ -71,7 +71,7 @@ func newActivityCollectCommand(version string, newClient apiFactory) *cobra.Comm
 	flags.BoolVar(&auditIncludeWorkflows, "audit-include-workflows", false, "Include workflows.* audit events")
 	flags.Bool("raw", false, "Raw API responses (not supported yet)")
 	flags.BoolVar(&dryRun, "dry-run", false, "Show tasks and estimated minimum requests without fetching data")
-	flags.Bool("strict", false, "Strict completion (not supported yet)")
+	flags.BoolVar(&strict, "strict", false, "Exit 3 if a source is skipped, partial due to missing SSO, or fails")
 	flags.Int("body-max-bytes", 0, "Body truncation (not supported yet)")
 
 	// These flags are registered above.

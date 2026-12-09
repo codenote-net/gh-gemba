@@ -123,9 +123,9 @@ func TestEnterpriseExpansionAndAuditResume(t *testing.T) {
 	resume := runCollection(t, t.Context(), out, func(io.Writer) (*ghclient.Client, error) {
 		t.Fatal("completed enterprise run made an API call")
 		return nil, nil
-	}, args...)
-	if resume.err != nil {
-		t.Fatal(resume.err)
+	}, append(args, "--strict")...)
+	if ExitCode(resume.err) != 3 || resume.dir != first.dir || !strings.Contains(resume.stderr, "partial results due to missing GitHub SSO") {
+		t.Fatalf("strict resume = %+v", resume)
 	}
 	for _, name := range files {
 		if !bytes.Equal(before[name], read(name)) {
@@ -147,6 +147,11 @@ func TestEnterpriseExpansionAndAuditResume(t *testing.T) {
 		withWorkflows.manifest.Counts["audit"] != 2 || withWorkflows.manifest.AuditActionCounts["workflows.completed_workflow_run"] != 1 ||
 		withWorkflows.manifest.Files["audit.jsonl"].Records != 2 {
 		t.Fatalf("including workflows: error = %v, manifest = %+v", withWorkflows.err, withWorkflows.manifest)
+	}
+	expansionOnly := runCollection(t, t.Context(), out, factory, "--enterprise=acme-inc", "--types=issue", "--strict")
+	if ExitCode(expansionOnly.err) != 3 || len(expansionOnly.manifest.Skipped) != 0 ||
+		!strings.Contains(expansionOnly.stderr, "enterprise expansion: acme-inc: partial results") {
+		t.Fatalf("partial expansion with complete tasks = %+v", expansionOnly)
 	}
 }
 
@@ -192,6 +197,11 @@ func TestEnterpriseExpansionFailureAndAuditPermissions(t *testing.T) {
 			t.Errorf("skip %d missing remedy", i)
 		}
 	}
+	strict := runCollection(t, t.Context(), out, factory, "--types=issue", "--enterprise=acme-inc", "--strict")
+	if ExitCode(strict.err) != 3 || strict.manifest.Status != "complete" || len(strict.manifest.Skipped) != 1 ||
+		!strings.Contains(strict.stderr, "enterprise expansion") || strict.manifest.Counts["issue_opened"] != 1 {
+		t.Fatalf("strict expansion fallback = %+v", strict)
+	}
 }
 
 func TestEnterpriseDryRunDoesNotOpenAPI(t *testing.T) {
@@ -218,11 +228,29 @@ func TestEnterpriseDryRunDoesNotOpenAPI(t *testing.T) {
 	}
 }
 
+func TestEnterpriseExpansionAuthenticationError(t *testing.T) {
+	factory := testAPIFactory(t, func(w http.ResponseWriter, _ *http.Request, query string) {
+		if query == "" {
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		fixtureItem(w, query)
+	})
+	out := t.TempDir()
+	args := []string{"--enterprise=acme-inc", "--types=issue"}
+	normal := runCollection(t, t.Context(), out, factory, args...)
+	strict := runCollection(t, t.Context(), out, factory, append(args, "--strict")...)
+	if ExitCode(normal.err) != 0 || ExitCode(strict.err) != 1 || len(strict.manifest.Skipped) != 1 ||
+		normal.dir != strict.dir || !bytes.Equal(normal.activities, strict.activities) {
+		t.Fatalf("authentication fallback: default error = %v, strict error = %v, manifest = %+v", normal.err, strict.err, strict.manifest)
+	}
+}
+
 func TestRepositoryOnlyAuditReportsScopeCaveat(t *testing.T) {
 	run := runCollection(t, t.Context(), t.TempDir(), func(io.Writer) (*ghclient.Client, error) {
 		t.Fatal("repository-only audit opened an API client")
 		return nil, nil
-	}, "--types=audit")
+	}, "--types=audit", "--strict")
 	if run.err != nil || run.manifest.Files["audit.jsonl"] != (activity.OutputFile{}) || run.manifest.Counts["audit"] != 0 || len(run.manifest.Tasks) != 0 ||
 		run.manifest.ExpandedOrganizations == nil || run.manifest.AuditActionCounts == nil ||
 		!strings.Contains(strings.Join(run.manifest.Caveats, " "), "Repository scopes do not provide audit logs") {
