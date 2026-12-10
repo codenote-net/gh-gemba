@@ -111,15 +111,17 @@ The following count prefers recorded default-branch commits and removes
 PR-only rows when a linked landed record represents the same PR. It keeps
 unmatched PR commits, including work that has not landed. Unresolved
 associations can still leave overlap in this count.
+The example compares repository names in lowercase because records from older
+checkpoints can retain lowercase spelling alongside GitHub's current spelling.
 
 ```sh
 jq -s '
   map(select(.type == "commit")) as $commits
   | (reduce ($commits[] | select(.merge_pr_commits_in_output == true)) as $landed
-      ({}; .[([$landed.repo, $landed.merge_pr_number] | tojson)] = true)) as $merged
+      ({}; .[([($landed.repo | ascii_downcase), $landed.merge_pr_number] | tojson)] = true)) as $merged
   | [$commits[] | select(
       .on_default_branch == true or .pr_number == null or
-      $merged[([.repo, .pr_number] | tojson)] != true)]
+      $merged[([(.repo | ascii_downcase), .pr_number] | tojson)] != true)]
   | length
 ' index.jsonl
 ```

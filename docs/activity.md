@@ -165,7 +165,7 @@ Give the agent access to the run directory under the handling rules below. Copy 
 ### Summarize the period by repository and activity type
 
 ```text
-First check counts, caveats, and skipped in manifest.json. State any coverage gaps that affect the summary. Start from index.jsonl and group the period's activity by repository and type. Use jq against activities.jsonl to retrieve only the selected IDs that need more context. Keep the full activity file out of your context. Report counts and a few significant items with links.
+First check counts, caveats, and skipped in manifest.json. State any coverage gaps that affect the summary. Start from index.jsonl and group the period's activity by lowercase repository name and type. Use jq against activities.jsonl to retrieve only the selected IDs that need more context. Keep the full activity file out of your context. Report counts and a few significant items with links.
 ```
 
 ### Review code review activity
@@ -177,7 +177,7 @@ First check counts, caveats, and skipped in manifest.json. Start from index.json
 ### Summarize delivered work
 
 ```text
-First check counts, caveats, and skipped in manifest.json. Start from index.jsonl and use the commit-to-PR linkage described in SCHEMA.md. Group by repository name and PR number. Use jq against activities.jsonl to retrieve only the selected commits and PRs you need. Keep the full activity file out of your context. Summarize changes with evidence that they landed and identify work whose delivery is unclear. Avoid double-counting PR-only commits when a linked landed commit represents the same work.
+First check counts, caveats, and skipped in manifest.json. Start from index.jsonl and use the commit-to-PR linkage described in SCHEMA.md. Group by lowercase repository name and PR number. Use jq against activities.jsonl to retrieve only the selected commits and PRs you need. Keep the full activity file out of your context. Summarize changes with evidence that they landed and identify work whose delivery is unclear. Avoid double-counting PR-only commits when a linked landed commit represents the same work.
 ```
 
 ### Find activity visible only in audit logs
