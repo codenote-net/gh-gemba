@@ -13,11 +13,11 @@ file metadata reflect the API response at collection time.
 | Field | Meaning |
 | --- | --- |
 | `schema_version` | Format version, currently 1 |
-| `id` | Event type followed by a colon and the GitHub node ID. Commits use `commit:<owner/repo>@<sha>`. Audit events use `audit:<_document_id>` |
+| `id` | Event type followed by a colon and the GitHub node ID. Commits use `commit:<owner/repo>@<sha>` with a lowercase `owner/repo`. Audit events use `audit:<_document_id>` |
 | `type` | The activity kind from the table below |
 | `occurred_at` | Creation time, review submission time, commit committer time, or audit event `@timestamp` |
 | `actor` | GitHub login of the user who performed the activity |
-| `host`, `org`, `repo`, `url` | GitHub host, organization or repository owner, full repository name, and URL of the event. Audit events take `org` and `repo` from the API and have an empty `url` |
+| `host`, `org`, `repo`, `url` | GitHub host, organization or repository owner, full repository name, and URL of the event. Names use GitHub's spelling when available. Audit events take `org` and `repo` from the API and have an empty `url` |
 | `subject` | The item itself for opening events, or the parent issue, pull request, or discussion for reviews and comments. Commits and audit events omit it |
 | `data` | Type-specific fields below |
 | `sources` | Sorted list of API sources that produced the record |

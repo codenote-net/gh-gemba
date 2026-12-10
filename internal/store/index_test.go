@@ -34,6 +34,10 @@ func TestIndexGoldenAndOutputStatistics(t *testing.T) {
 	}
 	for i := range entries {
 		entries[i].OccurredAt, entries[i].Repo, entries[i].URL = at, "acme/api", "https://github.com/acme/api"
+		// The PR commit can come from an older checkpoint with lowercase spelling.
+		if entries[i].ID == "commit:acme/api@y" || entries[i].ID == "commit:acme/api@z" {
+			entries[i].Repo = "Acme/API"
+		}
 		if entries[i].ID == "audit:earliest" {
 			entries[i].OccurredAt = at.Add(-time.Second)
 		}

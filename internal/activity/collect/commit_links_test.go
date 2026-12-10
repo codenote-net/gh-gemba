@@ -55,7 +55,7 @@ func TestDefaultCommitLinksShareStatisticsBatches(t *testing.T) {
 		payload := map[string]any{"data": map[string]any{"repository": repo}}
 		pr := func(number int, branch, oid string) map[string]any {
 			return map[string]any{"number": number, "merged": true, "baseRefName": branch,
-				"repository": map[string]string{"nameWithOwner": "acme/api"}, "mergeCommit": map[string]string{"oid": oid}}
+				"repository": map[string]string{"nameWithOwner": "Acme/API"}, "mergeCommit": map[string]string{"oid": oid}}
 		}
 		for _, alias := range batch {
 			var associated []map[string]any

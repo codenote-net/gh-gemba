@@ -26,6 +26,7 @@ type Collector struct {
 	inline             map[string][]normalize.ReviewComment
 	discussionComments map[string][]activity.Activity
 	repositories       map[string]struct{}
+	repositoryNames    map[string]string // GitHub spelling keyed by lowercase repository name.
 	defaultBranch      map[string][]commitRecord
 	prCommits          map[string][]commitRecord
 }
@@ -36,16 +37,25 @@ func New(client *ghclient.Client, types []string, now time.Time) *Collector {
 		opened: make(map[string]activity.Activity), parents: make(map[string]normalize.SearchNode),
 		candidates: make(map[string][]normalize.SearchNode), details: make(map[string]details),
 		inline: make(map[string][]normalize.ReviewComment), repositories: make(map[string]struct{}),
+		repositoryNames:    make(map[string]string),
 		discussionComments: make(map[string][]activity.Activity),
 		defaultBranch:      make(map[string][]commitRecord), prCommits: make(map[string][]commitRecord),
 	}
+}
+
+func (c *Collector) rememberRepository(name string) string {
+	key := strings.ToLower(name)
+	if c.repositoryNames[key] == "" {
+		c.repositoryNames[key] = name
+	}
+	return key
 }
 
 // RememberOpened restores shared discovery data from completed opening tasks.
 func (c *Collector) RememberOpened(events []activity.Activity) {
 	for _, event := range events {
 		if event.Type == "pr_opened" {
-			c.repositories[strings.ToLower(event.Repo)] = struct{}{}
+			c.repositories[c.rememberRepository(event.Repo)] = struct{}{}
 		}
 		if event.Subject == nil || (event.Type != "pr_opened" && event.Type != "issue_opened") {
 			continue
