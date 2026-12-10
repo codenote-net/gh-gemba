@@ -1,6 +1,7 @@
 package collect
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -30,7 +31,7 @@ func (c *Collector) commits(ctx context.Context, task activity.SearchTask) ([]ac
 	}
 	repos := make(map[string]struct{})
 	if task.Repo != "" {
-		repos[task.Repo] = struct{}{}
+		repos[strings.ToLower(task.Repo)] = struct{}{}
 	}
 	for repo := range c.repositories {
 		if task.IncludesRepo(repo) {
@@ -51,7 +52,7 @@ func (c *Collector) commits(ctx context.Context, task activity.SearchTask) ([]ac
 		if pr.Typename != "PullRequest" || !strings.EqualFold(pr.Author.Login, task.User) {
 			continue
 		}
-		repo := strings.ToLower(pr.Repository.NameWithOwner)
+		repo := c.rememberRepository(pr.Repository.NameWithOwner)
 		repos[repo] = struct{}{}
 		records, err := c.loadPRCommits(ctx, task, pr)
 		if err != nil {
@@ -80,8 +81,9 @@ func (c *Collector) commits(ctx context.Context, task activity.SearchTask) ([]ac
 		for _, record := range records {
 			mergeCommit(byRepo, repo, record)
 		}
+		name := cmp.Or(c.repositoryNames[repo], repo)
 		for _, record := range byRepo[repo] {
-			event, err := normalize.Commit(repo, task.User, record.url, record.data, record.sources)
+			event, err := normalize.Commit(name, task.User, record.url, record.data, record.sources)
 			if err != nil {
 				return nil, err
 			}
@@ -225,6 +227,7 @@ func (c *Collector) commitMetadata(ctx context.Context, repo string, batch []*co
 `, i, strconv.Quote(record.data.SHA))
 	}
 	query := `query($owner:String!, $repo:String!) { repository(owner:$owner,name:$repo) {
+		nameWithOwner
 		defaultBranchRef { name }
 		` + fields.String() + ` } rateLimit { cost remaining resetAt } }`
 	owner, name, _ := strings.Cut(repo, "/")
@@ -245,6 +248,15 @@ func (c *Collector) commitMetadata(ctx context.Context, repo string, batch []*co
 				return err
 			}
 			unavailable[alias] = true
+		}
+	}
+	if raw := reply.Repository["nameWithOwner"]; len(raw) != 0 {
+		var name string
+		if err := json.Unmarshal(raw, &name); err != nil {
+			return err
+		}
+		if strings.EqualFold(name, repo) {
+			c.rememberRepository(name)
 		}
 	}
 	var branch struct{ Name string }

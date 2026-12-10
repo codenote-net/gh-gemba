@@ -125,6 +125,8 @@ jq --arg id 'pr_review:EXAMPLE_NODE_ID' 'select(.id == $id)' activities.jsonl
 
 A checkpoint-only rerun keeps the timestamps, quota observations, and recorded `tool_version` when the previous manifest is complete and its task list matches. If the previous manifest has an empty `tool_version`, the rerun records the running version.
 
+Commit records from older checkpoints keep their lowercase repository and organization names. Use `--force` to recollect them with GitHub's spelling.
+
 Duration depends on scope, activity volume, pagination, and GitHub quotas. Broad organization or enterprise runs can take minutes or longer. A historical commit collection can fetch PRs updated after the end of the period to recover their in-period commits. The dry-run estimate is a minimum before results and checkpoint reuse. Progress goes to stderr. During rate-limit or pacing waits, a `Waiting for … until …` line gives the reason and planned resume time in UTC.
 
 ## Exit codes and strict mode
@@ -155,7 +157,6 @@ gh gemba activity collect \
 - Activity in deleted or inaccessible repositories may survive only in audit events. This can also happen when a transfer takes a repository outside the selected or visible scope. An audit action count such as `pull_request.create` can exceed `pr_opened` for the same period.
 - The collector flags periods that start before the 180-day web audit retention window and reports the oldest retrieved event when available. Git events are outside the collection scope. The collector asks GitHub to filter out `workflows.*` audit events by default. The excluded count is unavailable. Use `--audit-include-workflows` to include them.
 - Missing GitHub SSO authorization can leave tasks or enterprise expansion partial. Check `skipped` for sources and remedies and `caveats` for partial results. An SSO authorization link may also appear on stderr and in the manifest.
-- Commit records use lowercase repository names. Other records can preserve the spelling GitHub returned. Normalize repository names to lowercase on both sides when grouping or joining records. Use the repository and PR number together for PR joins.
 
 ## Prompts for an AI agent
 
@@ -164,7 +165,7 @@ Give the agent access to the run directory under the handling rules below. Copy 
 ### Summarize the period by repository and activity type
 
 ```text
-First check counts, caveats, and skipped in manifest.json. State any coverage gaps that affect the summary. Start from index.jsonl and group the period's activity by repository and type. Compare repository names in lowercase. Use jq against activities.jsonl to retrieve only the selected IDs that need more context. Keep the full activity file out of your context. Report counts and a few significant items with links.
+First check counts, caveats, and skipped in manifest.json. State any coverage gaps that affect the summary. Start from index.jsonl and group the period's activity by repository and type. Use jq against activities.jsonl to retrieve only the selected IDs that need more context. Keep the full activity file out of your context. Report counts and a few significant items with links.
 ```
 
 ### Review code review activity
@@ -176,7 +177,7 @@ First check counts, caveats, and skipped in manifest.json. Start from index.json
 ### Summarize delivered work
 
 ```text
-First check counts, caveats, and skipped in manifest.json. Start from index.jsonl and use the commit-to-PR linkage described in SCHEMA.md. Group by lowercase repository name and PR number. Use jq against activities.jsonl to retrieve only the selected commits and PRs you need. Keep the full activity file out of your context. Summarize changes with evidence that they landed and identify work whose delivery is unclear. Avoid double-counting PR-only commits when a linked landed commit represents the same work.
+First check counts, caveats, and skipped in manifest.json. Start from index.jsonl and use the commit-to-PR linkage described in SCHEMA.md. Group by repository name and PR number. Use jq against activities.jsonl to retrieve only the selected commits and PRs you need. Keep the full activity file out of your context. Summarize changes with evidence that they landed and identify work whose delivery is unclear. Avoid double-counting PR-only commits when a linked landed commit represents the same work.
 ```
 
 ### Find activity visible only in audit logs

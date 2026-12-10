@@ -21,7 +21,6 @@ type CommitData struct {
 }
 
 func Commit(repo, actor, url string, data CommitData, sources []string) (activity.Activity, error) {
-	repo = strings.ToLower(repo)
 	org, _, _ := strings.Cut(repo, "/")
 	data.AuthoredAt, data.CommittedAt = data.AuthoredAt.UTC(), data.CommittedAt.UTC()
 	payload, err := json.Marshal(data)
@@ -29,7 +28,7 @@ func Commit(repo, actor, url string, data CommitData, sources []string) (activit
 		return activity.Activity{}, err
 	}
 	return activity.Activity{
-		SchemaVersion: 1, ID: "commit:" + repo + "@" + data.SHA, Type: "commit", OccurredAt: data.CommittedAt,
+		SchemaVersion: 1, ID: "commit:" + strings.ToLower(repo) + "@" + data.SHA, Type: "commit", OccurredAt: data.CommittedAt,
 		Actor: actor, Host: "github.com", Org: org, Repo: repo, URL: url, Data: payload, Sources: sources,
 	}, nil
 }

@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
-	"strings"
 	"time"
 
 	"github.com/codenote-net/gh-gemba/internal/activity"
@@ -70,7 +69,7 @@ func (c *Collector) contributionRepos(ctx context.Context, task activity.SearchT
 	}
 	found := reply.User.ContributionsCollection
 	for _, entry := range found.CommitContributionsByRepository {
-		addScopedRepo(task, repos, entry.Repository.NameWithOwner)
+		c.addScopedRepo(task, repos, entry.Repository.NameWithOwner)
 	}
 	if len(found.CommitContributionsByRepository) >= found.TotalRepositoriesWithContributedCommits {
 		return nil
@@ -107,7 +106,7 @@ func (c *Collector) searchCommitRepos(ctx context.Context, task activity.SearchT
 			return errors.New("invalid GitHub commit search response")
 		}
 		for _, item := range result.Items {
-			addScopedRepo(task, repos, item.Repository.Name)
+			c.addScopedRepo(task, repos, item.Repository.Name)
 		}
 		if result.TotalCount > searchLimit || result.Incomplete {
 			return errOverSearchLimit
@@ -129,8 +128,8 @@ func (c *Collector) searchCommitRepos(ctx context.Context, task activity.SearchT
 	return c.searchCommitRepos(ctx, task, mid.AddDate(0, 0, 1), to, repos, limitations)
 }
 
-func addScopedRepo(task activity.SearchTask, repos map[string]struct{}, repo string) {
+func (c *Collector) addScopedRepo(task activity.SearchTask, repos map[string]struct{}, repo string) {
 	if repo != "" && task.IncludesRepo(repo) {
-		repos[strings.ToLower(repo)] = struct{}{}
+		repos[c.rememberRepository(repo)] = struct{}{}
 	}
 }
