@@ -208,6 +208,9 @@ func runCollectionTasks(cmd *cobra.Command, version, out string, params activity
 		previous, err := checkpoints.ReadManifest()
 		if err == nil && previous.Status == "complete" && slices.Equal(previous.Tasks, manifest.Tasks) {
 			manifest.StartedAt, manifest.FinishedAt, manifest.RateLimit = previous.StartedAt, previous.FinishedAt, previous.RateLimit
+			if previous.ToolVersion != "" {
+				manifest.ToolVersion = previous.ToolVersion
+			}
 		}
 	}
 	if err := checkpoints.WriteOutputs(manifest, activitySchema); err != nil {
