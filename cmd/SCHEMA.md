@@ -126,10 +126,12 @@ jq -s '
 
 ## Manifest
 
-`manifest.json` includes the input `params`, tool and schema versions, UTC
+`manifest.json` includes the input `params`, schema version, UTC
 `started_at` and `finished_at` times, overall `status`, and deduplicated
-`counts` across both event files. A rerun that makes no requests and reuses
-completed checkpoints keeps the original timestamps and quota observations.
+`counts` across both event files. `tool_version` records the version that
+fetched the data. A checkpoint-only rerun with the same tasks as the previous
+complete manifest keeps the recorded tool version, timestamps, and quota observations.
+If the previous tool version is empty, the manifest records the running version.
 A forced recollection records fresh invocation metadata.
 `expanded_organizations` lists enterprise member organizations visible at
 discovery time. `audit_action_counts` counts deduplicated audit records by

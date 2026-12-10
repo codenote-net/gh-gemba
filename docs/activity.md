@@ -123,6 +123,8 @@ jq --arg id 'pr_review:EXAMPLE_NODE_ID' 'select(.id == $id)' activities.jsonl
 1. Rerun with the same collection arguments to reuse completed tasks and retry unfinished or skipped tasks. A task interrupted during pagination starts again from its first page.
 2. Add `--force` to discard those checkpoints and recollect into the same run directory. Use this when you want a fresh view of data that may have changed since the previous run.
 
+A checkpoint-only rerun keeps the timestamps, quota observations, and recorded `tool_version` when the previous manifest is complete and its task list matches. If the previous manifest has an empty `tool_version`, the rerun records the running version.
+
 Duration depends on scope, activity volume, pagination, and GitHub quotas. Broad organization or enterprise runs can take minutes or longer. A historical commit collection can fetch PRs updated after the end of the period to recover their in-period commits. The dry-run estimate is a minimum before results and checkpoint reuse. Progress goes to stderr. During rate-limit or pacing waits, a `Waiting for … until …` line gives the reason and planned resume time in UTC.
 
 ## Exit codes and strict mode

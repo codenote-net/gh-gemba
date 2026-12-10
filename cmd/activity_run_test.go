@@ -82,8 +82,13 @@ type runOutput struct {
 
 func runCollection(t *testing.T, ctx context.Context, out string, factory apiFactory, extra ...string) runOutput {
 	t.Helper()
+	return runCollectionVersion(t, ctx, out, "test", factory, extra...)
+}
+
+func runCollectionVersion(t *testing.T, ctx context.Context, out, version string, factory apiFactory, extra ...string) runOutput {
+	t.Helper()
 	var stdout, stderr bytes.Buffer
-	command := newActivityCollectCommand("test", factory)
+	command := newActivityCollectCommand(version, factory)
 	command.SilenceUsage, command.SilenceErrors = true, true
 	command.SetOut(&stdout)
 	command.SetErr(&stderr)
@@ -133,30 +138,55 @@ func TestActivityCollectResumeAndForce(t *testing.T) {
 		fixtureItem(w, query)
 	})
 	out := t.TempDir()
-	partial := runCollection(t, t.Context(), out, factory)
-	if ExitCode(partial.err) != 2 || partial.manifest.Status != "failed" ||
+	partial := runCollectionVersion(t, t.Context(), out, "v0.1.0", factory)
+	if ExitCode(partial.err) != 2 || partial.manifest.Status != "failed" || partial.manifest.ToolVersion != "v0.1.0" ||
 		partial.manifest.Tasks[0].Status != activity.Done || partial.manifest.Tasks[1].Status != activity.Failed ||
 		!strings.Contains(partial.manifest.Tasks[1].Reason, "422") || partial.manifest.Counts["issue_opened"] != 1 ||
 		partial.manifest.Counts["pr_opened"] != 0 {
 		t.Fatalf("partial run: err = %v, manifest = %+v", partial.err, partial.manifest)
 	}
 
-	resumed := runCollection(t, t.Context(), out, factory)
-	if resumed.err != nil || issueCalls.Load() != 1 || prCalls.Load() != 2 ||
+	resumed := runCollectionVersion(t, t.Context(), out, "v0.2.0", factory)
+	if resumed.err != nil || issueCalls.Load() != 1 || prCalls.Load() != 2 || resumed.manifest.ToolVersion != "v0.2.0" ||
 		!strings.Contains(resumed.stderr, "Already done") || resumed.manifest.Status != "complete" ||
 		resumed.manifest.Counts["issue_opened"] != 1 || resumed.manifest.Counts["pr_opened"] != 1 ||
 		resumed.manifest.Tasks[1].Requests != 2 ||
 		resumed.manifest.RateLimit.GraphQLRemaining == nil || *resumed.manifest.RateLimit.GraphQLRemaining != 100 {
 		t.Fatalf("resumed run: err = %v, manifest = %+v, calls = %d/%d", resumed.err, resumed.manifest, issueCalls.Load(), prCalls.Load())
 	}
-	twice := runCollection(t, t.Context(), out, func(io.Writer) (*ghclient.Client, error) {
+	twice := runCollectionVersion(t, t.Context(), out, "v0.3.0", func(io.Writer) (*ghclient.Client, error) {
 		t.Fatal("completed run opened an API client")
 		return nil, nil
 	})
-	forced := runCollection(t, t.Context(), out, factory, "--force")
+	if twice.manifest.ToolVersion != resumed.manifest.ToolVersion ||
+		!twice.manifest.StartedAt.Equal(resumed.manifest.StartedAt) || !twice.manifest.FinishedAt.Equal(resumed.manifest.FinishedAt) {
+		t.Errorf("checkpoint-only run changed acquisition metadata: version = %q, times = [%s, %s]; want %q, [%s, %s]",
+			twice.manifest.ToolVersion, twice.manifest.StartedAt, twice.manifest.FinishedAt,
+			resumed.manifest.ToolVersion, resumed.manifest.StartedAt, resumed.manifest.FinishedAt)
+	}
+	forced := runCollectionVersion(t, t.Context(), out, "v0.3.0", factory, "--force")
 	if twice.err != nil || forced.err != nil || issueCalls.Load() != 2 || prCalls.Load() != 3 ||
+		forced.manifest.ToolVersion != "v0.3.0" ||
 		twice.dir != forced.dir || !bytes.Equal(resumed.activities, twice.activities) || !bytes.Equal(twice.activities, forced.activities) {
 		t.Fatalf("resume/force mismatch: rerun = %v, force = %v, calls = %d/%d", twice.err, forced.err, issueCalls.Load(), prCalls.Load())
+	}
+}
+
+func TestActivityCollectCheckpointWithoutToolVersion(t *testing.T) {
+	factory := testAPIFactory(t, func(w http.ResponseWriter, _ *http.Request, query string) {
+		fixtureItem(w, query)
+	})
+	out := t.TempDir()
+	first := runCollectionVersion(t, t.Context(), out, "", factory)
+	if first.err != nil || first.manifest.ToolVersion != "" {
+		t.Fatalf("initial run error = %v, tool version = %q", first.err, first.manifest.ToolVersion)
+	}
+	rerun := runCollectionVersion(t, t.Context(), out, "v0.2.0", func(io.Writer) (*ghclient.Client, error) {
+		t.Fatal("completed run opened an API client")
+		return nil, nil
+	})
+	if rerun.err != nil || rerun.manifest.ToolVersion != "v0.2.0" {
+		t.Fatalf("rerun error = %v, tool version = %q", rerun.err, rerun.manifest.ToolVersion)
 	}
 }
 
