@@ -4,7 +4,7 @@ gh-gemba is a GitHub CLI extension with subcommands for everyday GitHub workflow
 
 ## Installation
 
-Once a release is available, install the extension with GitHub CLI.
+Install the extension with GitHub CLI.
 
 ```sh
 gh extension install codenote-net/gh-gemba
